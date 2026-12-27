@@ -1,0 +1,61 @@
+name: Publication Domaine 3.0.0
+on:
+  push:
+    branches: ['codex/publication-v3.0.0']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'blendbastien/vehicules-manhwa' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'c312d110b7155437cc3ebb5b95e0dc0213dd780d'
+          persist-credentials: false
+      - name: Tester les transferts et vérifier les 22 fichiers de la distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c312d110b7155437cc3ebb5b95e0dc0213dd780d"
+          test "$(git rev-parse HEAD^{tree})" = "c786985ce6bf55a45e7b0d8f993bc6e3a1517f80"
+          echo '0a76194d1ad169429b6b8c8d4ecc107c5b6d7b01015ada7f29b8ee7e0fae7649  module.json' | sha256sum --check
+          test "$(jq -r .version module.json)" = "3.0.0"
+          printf '%s\n' '{"type":"module"}' > package.json
+          node --test tests/transfers.test.mjs
+          rm package.json
+          python3 tools/package.py | tee "$RUNNER_TEMP/controle.txt"
+          grep -F '79526e3485b9ad19c7ceda0fa51bf42c00a2c73f7fd63d4f759e3e8d8672167f' "$RUNNER_TEMP/controle.txt"
+          unzip -tq vehicules-manhwa.zip
+          unzip -p vehicules-manhwa.zip vehicules-manhwa/module.json | cmp - module.json
+      - name: Publier puis relire le manifeste et le ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/blendbastien/vehicules-manhwa/git/ref/heads/main --jq .object.sha)" = "c312d110b7155437cc3ebb5b95e0dc0213dd780d"
+          test "$(gh api repos/blendbastien/vehicules-manhwa/releases/latest --jq .tag_name)" = "v2.7.1"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Domaine 3.0.0
+
+          Dans **Acteurs → Domaine**, sélectionnez un lieu ou un véhicule. Choisissez le personnage, puis cliquez sur **Déposer** ou **Reprendre**.
+
+          - Créez un lieu et utilisez-le immédiatement. Le plan est facultatif.
+          - Transférez une pile entière ou une quantité précise. La double flèche déplace les objets entre pièces, lieux et véhicules.
+          - Retrouvez un objet avec la recherche de gauche. Les listes ne chargent que les 60 premières lignes, avec la suite à la demande.
+          - Retrouvez les plans et les réglages dans **Plan**, **Détails** ou **Fiche**. Les lignes libres restent distinctes des objets des personnages.
+          - Les vérifications de transfert protègent les objets équipés et évitent de fusionner deux objets différents qui portent le même nom. L’accès au contenu demande le niveau Observateur ou supérieur.
+
+          L’identifiant du module, les acteurs, les objets, les plans et les réglages 2.x sont conservés sans migration. Les joueurs ont besoin d’un MJ connecté pour enregistrer un lieu ou mettre un véhicule en service.
+
+          **Foundry VTT 13** · [Manifeste pour The Forge](https://github.com/blendbastien/vehicules-manhwa/releases/latest/download/module.json) · [Guide](https://github.com/blendbastien/vehicules-manhwa/blob/v3.0.0/DOCUMENTATION.md)
+
+          Tests automatisés sous Node.js et Chromium avec simulation de Foundry. Les verrous sont locaux au navigateur. Les transferts simultanés depuis plusieurs postes restent à vérifier en partie.
+          NOTES
+          gh release create v3.0.0 module.json vehicules-manhwa.zip --target c312d110b7155437cc3ebb5b95e0dc0213dd780d --title "Domaine 3.0.0 · Stockage des lieux et véhicules" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release view v3.0.0 --json tagName,isDraft,assets,url
+          gh release download v3.0.0 --dir "$RUNNER_TEMP/verification"
+          cmp module.json "$RUNNER_TEMP/verification/module.json"
+          cmp vehicules-manhwa.zip "$RUNNER_TEMP/verification/vehicules-manhwa.zip"
