@@ -38,6 +38,7 @@ async function scenarios(browser) {
     await wait(() => window.fixture?.ready);
   };
   await boot();
+  const originalLog = await read(() => fixture.house.system.log);
   assert.equal(await count('[data-item="title"] [data-do="give"]'), 0);
   assert.equal(await count('[data-item="bag"] [data-do="give"]'), 0);
   assert.equal(await count('[data-uuid="Actor.hidden"]'), 0);
@@ -91,8 +92,8 @@ async function scenarios(browser) {
   await ok();
   assert.equal(await read(() => fixture.house.items.get("elixir").system.quantity), 2);
   assert.equal(await read(() => fixture.ship.items.find(i => i.name === "Élixir de minuit").system.quantity), 3);
-  assert.equal(await read(() => fixture.ship.system.log[0].k), "deposit");
-  assert.equal(await read(() => fixture.house.system.log[0].k), "withdraw");
+  assert.equal(await read(() => fixture.ship.system.log?.length ?? 0), 0);
+  assert.deepEqual(await read(() => fixture.house.system.log), originalLog);
   await click('[data-uuid="Actor.ship"]');
   assert.equal(await count('[data-item="sail"]'), 0);
   await act("sheet");
@@ -102,7 +103,7 @@ async function scenarios(browser) {
   await locate(".dm-muted").waitFor();
   await filter("nav", "");
   await click('[data-uuid="Actor.house"]');
-  console.log("OK · recherche, emplacement, transfert vers une soute, journal et pièce installée");
+  console.log("OK · recherche, emplacement, transfert vers une soute, historique inchangé et pièce installée");
 
   await click('[data-line="chest"] [data-do="edit"]');
   await pick('.dialog [name="room"]', "salon");
@@ -114,7 +115,8 @@ async function scenarios(browser) {
   assert.equal(await read(() => fixture.house.system.general[0].t), 'Lit <double> "bois"');
   await act("plan");
   await locate(".lg-plan").waitFor();
-  for (const tab of ["info", "up", "acc", "log", "plan"]) {
+  assert.equal(await locate('[data-v="log"],[data-v="up"]').count(), 0);
+  for (const tab of ["info", "acc", "plan"]) {
     await click(`.lg-tabs [data-v="${tab}"]`);
     await locate(`.lg-body.v-${tab}`).waitFor();
   }
@@ -127,7 +129,7 @@ async function scenarios(browser) {
   await click('[data-item="boat"] [data-do="give"]');
   await wait(() => fixture.app.store.items.size === 1);
   assert.equal(await read(() => fixture.app.store.items.contents[0].getFlag("vehicules-manhwa", "room")), "_g");
-  console.log("OK · ligne libre, conservation du plan, 5 vues, création sans plan et premier dépôt");
+  console.log("OK · ligne libre, conservation du plan, trois vues, création sans plan et premier dépôt");
 
   await boot("?user=viewer");
   assert.equal(await count('[data-do="take"], [data-do="give"], [data-do="edit"], [data-do="move"]'), 0);

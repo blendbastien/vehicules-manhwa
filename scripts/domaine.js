@@ -3,7 +3,7 @@ import { MOD } from "./data.js";
 import { esc, isVehicle, myCharacters, slotOf } from "./core.js";
 import { Atelier, newProperty } from "./logement.js";
 import { Garage, newVehicle, putInService } from "./garage.js";
-import { canEdit, copyTemplate, editLine, exchange, findRoom, GENERAL, isStore, readable, relocate, rooms } from "./storage.js";
+import { canEdit, copyTemplate, editLine, exchange, GENERAL, isStore, readable, relocate, roomLabels } from "./storage.js";
 import { entries, listHtml, navigation, PAGE, renderStorage, statusHtml } from "./domain-view.js";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
@@ -58,6 +58,8 @@ export class Domaine extends ApplicationV2 {
 
   sel = "";
   room = "";
+  groupRooms = false;
+  locations = new Map();
   char = "";
   tab = "store";
   notice = "";
@@ -93,6 +95,7 @@ export class Domaine extends ApplicationV2 {
   get character() { return current(this.chars, this.char); }
 
   #select(uuid, room = "", filter = "") {
+    if (uuid !== this.sel) this.groupRooms = false;
     this.sel = uuid;
     this.room = room;
     this.notice = this.filters.nav = "";
@@ -119,12 +122,13 @@ export class Domaine extends ApplicationV2 {
     }
     const a = this.store;
     if (a) {
-      if (this.room && this.room !== GENERAL && !findRoom(a, this.room)) this.room = "";
+      this.locations = roomLabels(a);
+      if (this.room && !this.locations.has(this.room)) this.room = "";
       if (!canEdit(a)) this.tab = "store";
       this.chars = canEdit(a) ? myCharacters() : [];
       if (canEdit(a) && !this.character) this.char = this.chars[0]?.uuid || "";
-      this.canMove = rooms(a).length || this.stores.some(t => a !== t && canEdit(t));
-      this.rows = { inventory: entries(this.character), store: entries(a) };
+      this.canMove = this.locations.size > 1 || this.stores.some(t => a !== t && canEdit(t));
+      this.rows = { inventory: entries(this.character), store: entries(a, this.locations) };
     }
     return { html: renderStorage(this) };
   }
@@ -196,11 +200,8 @@ export class Domaine extends ApplicationV2 {
         this.char = e.target.value;
         this.limit.inventory = PAGE;
         this.filters.inventory = "";
-      } else if (key === "room") {
-        this.room = e.target.value;
-        this.limit.store = PAGE;
-        this.filters.store = "";
-      } else return;
+      } else if (key === "room") return this.#showRoom(e.target.closest(".dm-root"), e.target.value);
+      else return;
       this.notice = "";
       this.render();
     });
@@ -247,6 +248,17 @@ export class Domaine extends ApplicationV2 {
     const y = more ? list.scrollTop : 0;
     list.innerHTML = key === "nav" ? navigation(this) : listHtml(this, key);
     list.scrollTop = y;
+  }
+
+  #showRoom(root, room) {
+    if (!readable(this.store) || (room && !this.locations.has(room))) return this.render();
+    root.dataset.activeRoom = this.room = room;
+    root.querySelector('[data-select="room"]').value = room;
+    root.querySelector('[data-filter="store"]').value = this.filters.store = "";
+    this.limit.store = PAGE;
+    this.notice = "";
+    root.querySelector(".dm-status").innerHTML = statusHtml(this);
+    this.#drawList("store");
   }
 
   #item(row) {
@@ -300,7 +312,18 @@ export class Domaine extends ApplicationV2 {
     const it = row && this.#item(row);
     if (act === "inspect") return it?.sheet?.render(true);
     if (act === "sheet") return a.sheet.render(true);
-    if (["plan", "access", "log"].includes(act)) {
+    if (act === "group-rooms") {
+      this.groupRooms = !this.groupRooms;
+      button.setAttribute("aria-pressed", String(this.groupRooms));
+      this.limit.store = PAGE;
+      return this.#drawList("store");
+    }
+    if (act === "only-room" || act === "all-rooms") {
+      this.#showRoom(root, room || "");
+      root.querySelector('[data-select="room"]').focus({ preventScroll: true });
+      return;
+    }
+    if (["plan", "access"].includes(act)) {
       return Atelier.open(a.uuid, act, { room: this.room });
     }
     if (!canEdit(a) || e.detail > 1) return;

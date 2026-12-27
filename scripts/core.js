@@ -1,4 +1,4 @@
-/* Véhicules Manhwa — outils communs : relais MJ (socket), déplacement d'objets, journal, droits, création depuis un objet. */
+/* Véhicules Manhwa — outils communs : relais MJ (socket), déplacement d'objets, droits, création depuis un objet. */
 import { MOD, TYPE, CAT, FAMILIES, familyOf, baseStats, partInfo, DEFAULT_POSTS, SIZES, compute } from "./data.js";
 
 export const esc = s => foundry.utils.escapeHTML(String(s ?? ""));
@@ -164,13 +164,6 @@ async function moveItemLocked(src, item, dest, qty, flags) {
   }
 }
 
-/* ── journal de bord ── */
-export const LOG_ICONS = { install: "fa-screwdriver-wrench", remove: "fa-wrench", deposit: "fa-box-open", withdraw: "fa-hand-holding", hull: "fa-shield-halved", access: "fa-key", crew: "fa-users", info: "fa-feather", create: "fa-anchor" };
-export async function log(actor, k, txt) {
-  return withLock(`log:${actor.uuid}`, async () => { const list = [{ t: Date.now(), u: game.user.name, k, txt }, ...(actor.system.log || [])].slice(0, 300);
-    try { await actor.update({ "system.log": list }, { vmLog: true }); } catch (e) { console.warn(MOD, e); } });
-}
-
 /* ── relais MJ ── */
 const handlers = {}; const waiting = new Map();
 export const onGm = (op, fn) => { handlers[op] = fn; };
@@ -239,10 +232,9 @@ onGm("create", async ({ itemUuid, family, name, rank, owner }, userId) => {
     const sys = item ? profileFromItem(item) : profileFromFamily(family || "autre", rank);
     const nm = name || item?.name || FAMILIES[family]?.name || "Véhicule";
     const img = item?.img || "icons/svg/anchor.svg";
-    const txt = item ? `${nm} mis en service par ${user.name}.` : `${nm} créé par le MJ.`;
     const made = await Actor.create({
       name: nm, type: TYPE, img, folder: folder.id, ownership,
-      system: { ...sys, owner: ownerId, log: [{ t: Date.now(), u: user.name, k: "create", txt }] },
+      system: { ...sys, owner: ownerId },
       flags: { [MOD]: item ? { source: item.toObject() } : {} },
       prototypeToken: { name: nm, actorLink: true, texture: { src: img } }
     });
@@ -264,12 +256,13 @@ onGm("access", async ({ vehicle, target, level }, userId) => {
   if (!u.isGM && v.system.owner !== userId) return { ok: false, msg: "Seul le propriétaire gère les droits." };
   if (target === v.system.owner && !u.isGM) return { ok: false, msg: "Le propriétaire garde ses droits." };
   const lv = { edit: 3, view: 2, none: 0 }[level] ?? 0;
-  await v.update({ [`ownership.${target}`]: lv, "system.log": [{ t: Date.now(), u: u.name, k: "access", txt: `${t.name} : ${{ 3: "peut modifier", 2: "peut voir", 0: "plus d'accès" }[lv]}.` }, ...(v.system.log || [])].slice(0, 300) });
+  if (!await v.update({ [`ownership.${target}`]: lv })) return { ok: false, msg: "Modification du partage annulée." };
   return { ok: true, msg: `Droits de ${t.name} mis à jour.` };
 });
 onGm("owner", async ({ vehicle, target }, userId) => {
   const v = await fromUuid(vehicle); const u = game.users.get(userId); if (!isStorage(v) || !u || (target && !game.users.get(target))) return { ok: false, msg: "Introuvable." };
   if (!u.isGM && v.system.owner !== userId) return { ok: false, msg: "Seul le propriétaire peut céder le véhicule." };
   const upd = { "system.owner": target || "" }; if (target) upd[`ownership.${target}`] = 3;
-  await v.update(upd); return { ok: true, msg: "Propriétaire changé." };
+  if (!await v.update(upd)) return { ok: false, msg: "Changement de gestionnaire annulé." };
+  return { ok: true, msg: "Gestionnaire modifié." };
 });

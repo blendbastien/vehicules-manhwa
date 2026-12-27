@@ -19,10 +19,10 @@ const search = (key, placeholder, q) =>
 const storeIcon = a => isVehicle(a) ? (ENVS[a.system.env] || ENVS.land).icon : (KINDS[a.system.kind] || KINDS.misc).i;
 export const PAGE = 60;
 
-export function entries(a) {
+export function entries(a, labels) {
   const result = [];
   if (!a) return result;
-  const byId = new Map(rooms(a).map(r => [r.id, r.name]));
+  const byId = labels ?? new Map(rooms(a).map(r => [r.id, r.name]));
   const general = generalName(a);
   const categories = new Map();
   for (const it of a.items) {
@@ -43,7 +43,7 @@ export function entries(a) {
     for (const line of list ?? []) result.push({ name: line.t, line, room, label, key: clean(`${line.t} ${label}`) });
   };
   addLines(a.system.general, GENERAL, general);
-  for (const room of rooms(a)) addLines(room.lines, room.id, room.name);
+  for (const room of rooms(a)) addLines(room.lines, room.id, byId.get(room.id));
   return result;
 }
 
@@ -73,10 +73,7 @@ function* matches(stores, q) {
     for (const r of rooms(a)) for (const l of r.lines ?? []) {
       if (clean(l.t).includes(q)) yield hit(l.t, r.id, "fa-pen");
     }
-    if (!isVehicle(a)) {
-      if (clean(s.notes).includes(q)) yield { a, title: "Notes", i: "fa-pen", view: "info" };
-      for (const u of s.upgrades ?? []) if (clean(u.t).includes(q)) yield { a, title: u.t, i: "fa-hammer", view: "up" };
-    }
+    if (!isVehicle(a) && clean(s.notes).includes(q)) yield { a, title: "Notes", i: "fa-pen", view: "info" };
   }
 }
 
@@ -124,17 +121,17 @@ function header(store) {
     <span title="${esc(caption)}">${icon(storeIcon(store))} ${esc(caption)}</span></div>
     <div class="dm-tools">${action("plan", "fa-map", "Plan")}
       ${v ? action("sheet", "fa-sailboat", "Fiche") : ""}
-      ${tool("log", "fa-clock-rotate-left", "Journal")}
       ${canEdit(store) ? tool("access", "fa-key", "Accès") : ""}</div></header>`;
 }
 
-function rowHtml(row, side, state) {
+function rowHtml(row, side, state, grouped = false) {
   const { it, line, name, label, room, rank, cat } = row;
   const stored = side === "store";
   const editable = canEdit(state.store);
   const equipped = it && isEquipped(it);
   const qty = it ? qtyOf(it) : line.q ?? 1;
-  const description = line ? ["Ligne libre", label] : [rank ? `Rang ${rank}` : "", stored ? label : cat];
+  const description = line ? ["Ligne libre", grouped ? "" : label] :
+    [rank ? `Rang ${rank}` : "", stored && !grouped ? label : cat];
   let button = "";
   if (line && editable) button = action("edit", "fa-pen", "Modifier", "dm-ghost");
   else if (equipped) button = `<span class="dm-worn">${icon("fa-lock")} Équipé</span>`;
@@ -154,12 +151,36 @@ function rowHtml(row, side, state) {
     <span class="dm-qty" title="Quantité">×${esc(qty)}</span>${button}</article>`;
 }
 
+// Regrouper ne déplace aucun objet. La limite d’affichage s’applique à l’ensemble du lieu.
+function groupedHtml(state, rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.room)) groups.set(row.room, []);
+    groups.get(row.room).push(row);
+  }
+  let html = "", remaining = state.limit.store;
+  for (const [id, label] of state.locations) {
+    const group = groups.get(id);
+    if (!group) continue;
+    html += `<button type="button" class="dm-room-heading" data-do="only-room" data-room="${esc(id)}"
+      title="Afficher uniquement ${esc(label)}">${icon(id === GENERAL ? "fa-boxes-stacked" : "fa-door-open")}
+      <span>${esc(label)}</span><small>${group.length}</small>${icon("fa-chevron-right")}</button>`;
+    for (const row of group) {
+      html += rowHtml(row, "store", state, true);
+      if (--remaining === 0) return html;
+    }
+  }
+  return html;
+}
+
 export function listHtml(state, side) {
   const stored = side === "store", q = clean(state.filters[side]);
   if (!stored && !state.character) return `<div class="dm-empty">${icon("fa-user")}<strong>Aucun personnage disponible</strong>
     <span>Un personnage dont tu peux modifier la fiche est nécessaire pour les transferts.</span></div>`;
   const filtered = state.rows[side].filter(r => (!stored || !state.room || r.room === state.room) && (!q || r.key.includes(q)));
-  const html = filtered.slice(0, state.limit[side]).map(r => rowHtml(r, side, state)).join("");
+  const html = stored && !state.room && state.groupRooms && state.locations.size > 1
+    ? groupedHtml(state, filtered)
+    : filtered.slice(0, state.limit[side]).map(r => rowHtml(r, side, state)).join("");
   if (html) return html + (filtered.length > state.limit[side] ? action("more", "fa-chevron-down", `Voir la suite (${filtered.length - state.limit[side]})`) : "");
   if (q) return `<div class="dm-empty">Aucun résultat${action("clear", "fa-xmark", "Effacer la recherche")}</div>`;
   return `<div class="dm-empty">${icon("fa-box-open")}<strong>${stored ? "Rien ici pour le moment" : "Inventaire vide"}</strong>
@@ -169,11 +190,15 @@ export function listHtml(state, side) {
 function panel(state, side) {
   const stored = side === "store", a = state.store;
   const title = stored ? (isVehicle(a) ? "Soute" : "Stockage") : "Inventaire";
-  const picker = stored ? `<select data-select="room" aria-label="Emplacement">${roomOptions(a, state.room, !!rooms(a).length)}</select>` :
+  const hasRooms = stored && state.locations.size > 1;
+  const grouping = hasRooms ? `<button type="button" class="dm-btn dm-group-toggle" data-do="group-rooms"
+    aria-pressed="${state.groupRooms}">${icon("fa-layer-group")}${isVehicle(a) ? "Par zone" : "Par pièce"}</button>
+    ${action("all-rooms", "fa-arrow-left", "Tout voir", "dm-group-toggle")}` : "";
+  const picker = stored ? `<select data-select="room" aria-label="Emplacement"${hasRooms ? "" : " disabled"}>${roomOptions(a, state.room, hasRooms, state.locations)}</select>` :
     `<select data-select="character" aria-label="Personnage"${state.character ? "" : " disabled"}>${state.chars
       .map(c => option(c.uuid, c.name, state.character?.uuid)).join("") || option("", "Aucun personnage", "")}</select>`;
   return `<section class="dm-pane" data-side="${side}" aria-label="${title}">
-    <div class="dm-panel-top"><strong>${icon(stored ? "fa-boxes-stacked" : "fa-user")} ${title}</strong>
+    <div class="dm-panel-top"><strong>${icon(stored ? "fa-boxes-stacked" : "fa-user")} ${title}</strong>${grouping}
     ${stored && canEdit(a) ? action("line", "fa-plus", "Ligne libre", "dm-ghost") : ""}</div>
     <div class="dm-filters">${picker}${search(side, "Rechercher…", state.filters[side])}</div>
     <div class="dm-scroll" data-list="${side}">${listHtml(state, side)}</div>
@@ -199,7 +224,7 @@ export function renderStorage(state) {
 export function statusHtml(state) {
   const a = state.store;
   if (!a) return "";
-  const room = rooms(a).find(r => r.id === state.room)?.name || generalName(a);
+  const room = state.locations.get(state.room) || generalName(a);
   const target = canEdit(a)
     ? [state.character?.name, `${a.name} · ${room}`].filter(Boolean).join(" ⇄ ")
     : "Lecture seule";

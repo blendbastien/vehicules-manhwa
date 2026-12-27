@@ -1,7 +1,10 @@
 /* Domaine — création des lieux et atelier de dessin. Les pièces et les objets restent
  * sur leur acteur d'origine. Le stockage est accessible sans ouvrir cet éditeur. */
+import { renderAccess, bindAccess } from "./access.js";
+import { beginPath, beginVertex, previewPath } from "./plan-drawing.js";
+import { bounds as bboxOf, containsPoint, insertVertex, polygonPath, usablePolygon } from "./plan-geometry.js";
 import { MOD, ENVS } from "./data.js";
-import { esc, withLock, actorLock, gmDo, onGm, myCharacters, isVehicle, moveItem, qtyOf, usersOwning, log, isEquipped, slotOf } from "./core.js";
+import { esc, withLock, actorLock, gmDo, onGm, myCharacters, isVehicle, moveItem, qtyOf, usersOwning, isEquipped, slotOf } from "./core.js";
 
 const { DialogV2 } = foundry.applications.api;
 export const PTYPE = `${MOD}.property`;
@@ -37,7 +40,6 @@ const baseDim = a => isVehicle(a) ? (VSIZE_DIM[a.system.size] || [24, 14]) : (KI
 const clampD = v => Math.max(4, Math.min(MAXD, Math.round(+v || 0)));
 const dimOf = f => ({ cols: clampD(f?.cols || 24), rows: clampD(f?.rows || 14) });
 const snap = v => Math.round(v * 2) / 2;
-const bboxOf = pts => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(.5, Math.max(...xs) - x), h: Math.max(.5, Math.max(...ys) - y) }; };
 /* étendue occupée sur un étage : le plan ne peut pas être réduit sous les pièces ni sous la coque */
 const usedExt = (s, fid) => { let c = 4, r = 4; for (const x of s.rooms || []) if ((x.floor || "f0") === fid) { c = Math.max(c, Math.ceil(x.x + x.w)); r = Math.max(r, Math.ceil(x.y + x.h)); }
   const f = (s.floors || []).find(z => z.id === fid); for (const q of f?.shell || []) { c = Math.max(c, Math.ceil(q[0])); r = Math.max(r, Math.ceil(q[1])); } return { cols: c, rows: r }; };
@@ -123,8 +125,8 @@ async function mut(a, fn) {
   return actorLock(a, async () => {
     const current = game.actors.get(a.id);
     if (!current?.isOwner || current.uuid !== a.uuid) throw Error("Ce lieu n’est plus modifiable.");
-    const { rooms = [], general = [], floors = [], upgrades = [] } = current.system;
-    const update = fn(foundry.utils.deepClone({ rooms, general, floors, upgrades }));
+    const { rooms = [], general = [], floors = [] } = current.system;
+    const update = fn(foundry.utils.deepClone({ rooms, general, floors }));
     if (!update) return null;
     const saved = await current.update(update);
     if (!saved) throw Error("Modification du plan annulée.");
@@ -152,7 +154,7 @@ onGm("propCreate", async ({ name, kind, status, template, holders, place, owner:
   holders = holders.map(h => ({ ...h, name: holderLabel(h) }));
   const T = (Object.hasOwn(TEMPLATES, template) ? TEMPLATES[template] : TEMPLATES.vide).make(); const ownership = { default: 0 }; for (const id of editorsOf(holders, owner)) ownership[id] = 3;
   const folder = await propFolder(); const nm = String(name || "").trim() || KINDS[kind]?.n || "Bien";
-  const a = await Actor.create({ name: nm, type: PTYPE, img: "icons/svg/house.svg", folder: folder.id, ownership, system: { kind: KINDS[kind] ? kind : "house", status: STATUS[status] ? status : "owned", owner, holders, place: place || {}, floors: T.floors, rooms: T.rooms, log: [{ t: Date.now(), u: user.name, k: "create", txt: `${nm} enregistré par ${user.name}.` }] } });
+  const a = await Actor.create({ name: nm, type: PTYPE, img: "icons/svg/house.svg", folder: folder.id, ownership, system: { kind: KINDS[kind] ? kind : "house", status: STATUS[status] ? status : "owned", owner, holders, place: place || {}, floors: T.floors, rooms: T.rooms } });
   if (!a) return { ok: false, msg: "Création annulée." };
   return { ok: true, msg: `${nm} est enregistré.`, value: a.uuid };
 });
@@ -168,7 +170,7 @@ onGm("propHolders", async ({ uuid, holders }, userId) => {
   holders = (holders || []).filter(h => h && h.id).map(h => ({ k: h.k === "party" ? "party" : "actor", id: h.id, name: holderLabel(h) }));
   const upd = { "system.holders": holders }; for (const id of editorsOf(holders, a.system.owner)) if ((a.ownership[id] ?? 0) < 3) upd[`ownership.${id}`] = 3;
   if (!await a.update(upd)) return { ok: false, msg: "Modification du partage annulée." };
-  await log(a, "access", `Détenteurs : ${holders.map(h => h.name).join(", ") || "aucun"}.`); return { ok: true, msg: "Détenteurs mis à jour." };
+  return { ok: true, msg: "Détenteurs mis à jour." };
 });
 
 /* ── lieux de la Carte Stellaire ── */
@@ -318,18 +320,14 @@ async function deposit(a, room) {
   });
   const chosen = list[r?.i];
   if (!chosen) return;
-  const { item, actor } = chosen;
-  const made = await moveItem(item, a, r.qty, { room });
-  if (made) await log(a, "deposit", `${item.name} ×${r.qty} · ${actor.name} → ${roomName(a.system, room)}`);
+  return moveItem(chosen.item, a, r.qty, { room });
 }
-const roomName = (s, id) => id === "_g" ? "contenu général" : (roomOf(s, id)?.name || "pièce");
-async function takeBack(a, item) {
+async function takeBack(item) {
   const chars = game.user.isGM ? game.actors.filter(x => x.type === "character" && x.hasPlayerOwner) : myCharacters(); if (!chars.length) return ui.notifications.warn("Aucun personnage pour reprendre l'objet.");
   const r = await DialogV2.wait({ window: { title: `Reprendre ${item.name}`, icon: "fa-solid fa-hand-holding" }, classes: ["vm-dialog"], position: { width: 440 },
     content: `<div class="vm-dlg"><label>Sur quel personnage ?<select name="c">${chars.map((c, i) => `<option value="${i}">${esc(c.name)}</option>`).join("")}</select></label><label>Quantité<input type="number" name="qty" min="1" max="${qtyOf(item)}" value="${qtyOf(item)}"></label></div>`,
     buttons: [{ action: "ok", label: "Reprendre", icon: "fa-solid fa-hand-holding", default: true, callback: (e, b) => ({ c: +b.form.elements.c.value, qty: Math.max(1, +b.form.elements.qty.value || 1) }) }, { action: "no", label: "Annuler" }], rejectClose: false });
-  if (!r || r === "no") return; const c = chars[r.c]; if (!c) return; const room = item.flags?.[MOD]?.room || "_g";
-  if (await moveItem(item, c, r.qty, { room: null })) await log(a, "withdraw", `${item.name} ×${r.qty} repris (${roomName(a.system, room)}) par ${c.name}.`);
+  if (!r || r === "no") return; const c = chars[r.c]; if (!c) return; return moveItem(item, c, r.qty, { room: null });
 }
 
 
@@ -374,6 +372,7 @@ export class Atelier {
   }
 
   sel = null; floor = {}; draw = false; flash = null; busy = false; pend = false;
+  grid = true;
   view = "plan"; editing = false; wide = false; vpKeep = {}; manualZoom = new Set();
   multi = new Set(); clip = null; styleClip = null; hist = {}; redo = {};
   pickSize = null; inspMin = true; zoom = {}; hl = null;
@@ -384,6 +383,7 @@ export class Atelier {
   }
 
   #changeView(view) {
+    if (this.cancelGesture) { this.cancelGesture(); this.busy = false; }
     if (this.view !== view) {
       this.editing = this.wide = false;
       this.multi.clear();
@@ -391,7 +391,6 @@ export class Atelier {
     this.view = view;
     this.draw = this.hand = this.shellEd = this.sizing = false;
     this.pickSize = this.flash = this.pp = null;
-    this.#ppKeys(false);
   }
 
   html() {
@@ -402,13 +401,12 @@ export class Atelier {
 
   #page(a) {
     const vehicle = isVehicle(a), ed = a.isOwner;
-    const tabs = vehicle ? ["plan", "log"] : ["plan", "info", "up", "log", ...(ed ? ["acc"] : [])];
+    const tabs = vehicle ? ["plan"] : ["plan", "info", ...(ed ? ["acc"] : [])];
     if (!tabs.includes(this.view)) this.view = "plan";
     const view = this.view;
     const labels = {
       plan: ["fa-map", "Plan"],
-      info: ["fa-feather", "Notes"], up: ["fa-screwdriver-wrench", "Travaux"],
-      log: ["fa-scroll", "Journal"], acc: ["fa-key", "Accès"]
+      info: ["fa-feather", "Notes"], acc: ["fa-key", "Accès"]
     };
     const icon = vehicle ? (ENVS[a.system.env] || ENVS.land).icon : (KINDS[a.system.kind] || KINDS.misc).i;
     const header = `<header class="lg-bar">
@@ -439,7 +437,7 @@ export class Atelier {
       body = `<div class="lg-stage">${this.#plan(a, editing, items, rooms, looks)}</div>
         <aside class="lg-list" aria-label="${vehicle ? "Zones" : "Pièces"}">${this.#list(a, editing, items, rooms, looks)}</aside>`;
     } else {
-      body = `<div class="lg-view">${view === "info" ? this.#info(a, ed) : view === "up" ? this.#ups(a, ed) : view === "acc" ? this.#acc(a) : this.#log(a)}</div>`;
+      body = `<div class="lg-view">${view === "info" ? this.#info(a, ed) : renderAccess(a)}</div>`;
     }
     return `<div class="lg-page" data-uuid="${esc(a.uuid)}">${header}${nav}<div class="lg-body v-${view}${this.wide ? " wide" : ""}${this.editing ? " editing" : ""}">${body}</div></div>`;
   }
@@ -456,14 +454,6 @@ export class Atelier {
       <div class="lg-irow"><b>${fa("fa-location-dot")} Lieu</b><span class="lg-ipl">${esc(P.label || "non précisé")}${P.full && P.full !== P.label ? `<small>${esc(P.full)}</small>` : ""}</span>${ed ? `<a class="lg-pb" style="--pc:#ff6b7d" data-act="place">${fa("fa-location-pin")} Choisir</a>` : ""}${api && P.gal ? `<a class="lg-pb" style="--pc:#38d6ff" data-act="where">${fa("fa-map-location-dot")} Où est-ce ?</a>` : ""}</div>
       </details></div>`;
   }
-  #ups(a, ed) { const s = a.system, ro = ed ? "" : " readonly disabled";
-    return `<div class="lg-vcard"><h3>${fa("fa-screwdriver-wrench")} Améliorations et travaux</h3><div class="lg-ups">${(s.upgrades || []).map(u => `<div class="lg-up${u.done ? " done" : ""}" data-up="${u.id}"><input type="checkbox" data-uf="done" ${u.done ? "checked" : ""}${ro}><input class="lg-lt" data-uf="t" value="${esc(u.t)}"${ro}>${ed ? `<a class="lg-x" data-act="udel" data-up="${u.id}">${fa("fa-xmark")}</a>` : ""}</div>`).join("") || (ed ? "" : `<small class="lg-none">Rien de prévu.</small>`)}${ed ? `<input class="lg-add" data-addup="1" data-focus="addup" placeholder="+ Travaux, amélioration prévue… (Entrée)">` : ""}</div></div>`; }
-  #log(a) { const s = a.system;
-    return `<div class="lg-vcard"><h3>${fa("fa-scroll")} Journal</h3><div class="lg-log">${(s.log || []).slice(0, 80).map(l => `<div><i class="fa-solid ${({ create: "fa-house-chimney", access: "fa-key", deposit: "fa-box-open", withdraw: "fa-hand-holding", room: "fa-vector-square", info: "fa-feather" })[l.k] || "fa-feather"}"></i><span>${esc(l.txt)}</span><small>${new Date(l.t).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${esc(l.u)}</small></div>`).join("") || `<small class="lg-none">Rien pour l'instant.</small>`}</div></div>`; }
-  #acc(a) { const s = a.system; const canMgr = game.user.isGM || s.owner === game.user.id; const users = game.users.filter(u => !u.isGM);
-    return `<div class="lg-vcard"><h3>${fa("fa-key")} Accès</h3><div class="lg-acc"><label>Gestionnaire<select data-act-change="owner"${canMgr ? "" : " disabled"}><option value="">— aucun —</option>${users.map(u => `<option value="${u.id}" ${u.id === s.owner ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
-      <table class="vm-table">${users.map(u => { const lv = a.ownership[u.id] ?? a.ownership.default ?? 0; return `<tr><th>${esc(u.name)}</th><td><select data-acc="${u.id}"${canMgr && u.id !== s.owner ? "" : " disabled"}><option value="none" ${lv < 2 ? "selected" : ""}>Aucun accès</option><option value="view" ${lv === 2 ? "selected" : ""}>Peut voir</option><option value="edit" ${lv >= 3 ? "selected" : ""}>Peut modifier</option></select></td></tr>`; }).join("")}</table>
-      <p class="vm-hint">Les joueurs des personnages et des groupes détenteurs reçoivent automatiquement « peut modifier ».</p>${canMgr ? `<a class="lg-b sm" style="--bc:#ff5d6c" data-act="delprop">${fa("fa-trash")} Retirer ce bien du registre</a>` : ""}</div></div>`; }
   #curFloor(a) { const floors = a.system.floors?.length ? a.system.floors : F0(); return floors.some(f => f.id === this.floor[a.id]) ? this.floor[a.id] : floors[0].id; }
   // Seul le contenu de la pièce choisie est construit.
   #list(a, editing, grouped, rooms, looks) {
@@ -536,6 +526,29 @@ export class Atelier {
       ${ed ? `<div class="lg-addrow"><i class="fa-solid fa-plus lg-addi"></i><input class="lg-add" data-add="${room}" data-focus="add-${room}" placeholder="Ex. 2 chaises + Entrée"><a class="lg-x lg-dep" data-act="ideposit" data-room="${room}" data-tooltip="Déposer un vrai objet depuis un personnage">${fa("fa-box-open")}</a></div>` : ""}
       ${!lines.length && !items.length && !ed ? `<small class="lg-none">Vide.</small>` : ""}</div>`;
   }
+  #gridOptions(a, floor, cols, rows) {
+    const min = usedExt(a.system, floor.id);
+    const [w, h] = baseDim(a);
+    const presets = Object.entries(PLAN_PRESETS).map(([group, entries]) =>
+      `<optgroup label="${group}">${entries.map(([label, c, r]) =>
+        `<option value="${c}x${r}">${label} · ${c} × ${r}</option>`).join("")}</optgroup>`);
+    return `<div class="lg-sizebar">
+      <label>Largeur<input type="number" min="${min.cols}" max="${MAXD}" value="${cols}" data-psz="cols"></label>
+      <label>Hauteur<input type="number" min="${min.rows}" max="${MAXD}" value="${rows}" data-psz="rows"></label>
+      <select data-psz="preset" aria-label="Dimensions prédéfinies">
+        <option value="">Modèle</option><option value="${w}x${h}">Par défaut · ${w} × ${h}</option>
+        ${presets.join("")}
+      </select>
+      <label><input type="checkbox" data-show-grid ${this.grid ? "checked" : ""}>Points</label>
+    </div>`;
+  }
+
+  #scale(plan, zoom) {
+    const stride = 2 ** Math.max(0, Math.ceil(Math.log2(12 / (CELL * zoom))));
+    plan.style.setProperty("--stride", stride);
+    plan.style.setProperty("--z", zoom);
+  }
+
   /* Plan de l’étage courant */
   #plan(a, ed, grouped, rooms, looks) {
     const s = a.system; const V = isVehicle(a); const floors = s.floors?.length ? s.floors : F0(); const fid = this.#curFloor(a);
@@ -582,24 +595,26 @@ export class Atelier {
       <button type="button" data-act="undo" aria-label="Annuler" title="Annuler" ${this.hist[a.id]?.length ? "" : "disabled"}>${fa("fa-rotate-left")}</button>
       <button type="button" data-act="redo" aria-label="Rétablir" title="Rétablir" ${this.redo[a.id]?.length ? "" : "disabled"}>${fa("fa-rotate-right")}</button>
     </div>` : "";
-    const sizing = ed && this.sizing ? (() => { const B = baseDim(a), U = usedExt(s, fid); return `<div class="lg-sizebar"><b>${fa("fa-ruler-combined")} ${esc(fl.name)}</b><label>Colonnes<input type="number" min="${U.cols}" max="${MAXD}" value="${cols}" data-psz="cols"></label><span>×</span><label>Lignes<input type="number" min="${U.rows}" max="${MAXD}" value="${rows}" data-psz="rows"></label>
-      <select data-psz="preset"><option value="">Dimensions de base…</option>${Object.entries(PLAN_PRESETS).map(([g, L]) => `<optgroup label="${g}">${L.map(([n, c, r]) => `<option value="${c}x${r}">${n} — ${c} × ${r}</option>`).join("")}</optgroup>`).join("")}</select>
-      <a class="lg-b xs" style="--bc:#b46bff" data-act="szbase" data-c="${B[0]}" data-r="${B[1]}">${fa("fa-wand-magic-sparkles")} Selon le type (${B[0]} × ${B[1]})</a><a class="lg-b xs" style="--bc:#3ddc84" data-act="sizing">${fa("fa-check")} Terminer</a><small>Ou étire le plan par ses poignées. Minimum : ${U.cols} × ${U.rows}.</small></div>`; })() : "";
-    const vxs = []; const selPoly = ed && !this.draw ? rooms.find(r => r.id === this.hl && r.shape === "poly" && r.pts?.length >= 3) : null;
-    if (selPoly) selPoly.pts.forEach((q, i) => vxs.push(`<i class="lg-vx" data-vx="${selPoly.id}" data-i="${i}" style="left:${pct(q[0], cols)};top:${pct(q[1], rows)};--rc:${ROOMK[selPoly.kind]?.c}"></i>`));
+    const sizing = ed && this.sizing ? this.#gridOptions(a, fl, cols, rows) : "";
+    const vxs = []; const selPoly = ed && idle ? rooms.find(r => r.id === this.hl && r.shape === "poly" && r.pts?.length >= 3) : null;
+    if (selPoly) selPoly.pts.forEach((q, i) => vxs.push(`<i class="lg-vx" data-vx="${selPoly.id}" data-i="${i}" style="left:${pct(q[0], cols)};top:${pct(q[1], rows)};--rc:${looks.get(selPoly.id).col}"></i>`));
     if (ed && this.shellEd && fl.shell?.length) fl.shell.forEach((q, i) => vxs.push(`<i class="lg-vx sh" data-vx="shell" data-i="${i}" style="left:${pct(q[0], cols)};top:${pct(q[1], rows)}"></i>`));
     const shell = fl.shell?.length >= 3 ? `<svg class="lg-shell" viewBox="0 0 ${cols} ${rows}" preserveAspectRatio="none"><polygon points="${fl.shell.map(q => q.join(",")).join(" ")}"/></svg>` : "";
     const ranks = new Map(zSorted(rooms).map((r, i) => [r.id, i]));
     const room = r => { const K = ROOMK[r.kind] || ROOMK.autre; const n = (r.lines || []).length + grouped.get(r.id).length; const shp = r.shape === "poly" && r.pts?.length >= 3 ? "poly" : (SHAPES[r.shape] ? r.shape : "rect"); let clip = "", inner = "";
-      if (shp === "poly") { const rel = r.pts.map(q => [(q[0] - r.x) / r.w * 100, (q[1] - r.y) / r.h * 100]); clip = `clip-path:polygon(${rel.map(q => `${q[0].toFixed(2)}% ${q[1].toFixed(2)}%`).join(",")});`; inner = `<svg class="lg-psvg" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${rel.map(q => q.map(v => v.toFixed(2)).join(",")).join(" ")}"/></svg>`; }
+      if (shp === "poly") {
+        const path = polygonPath(r.pts, r);
+        clip = `clip-path:${path.clip};`;
+        inner = `<svg class="lg-psvg" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${path.svg}"/></svg>`;
+      }
       const look = looks.get(r.id); const LB = look.lb; const lbl = LB.show === false ? "" : `<span class="lg-prn${LB.x != null ? " free" : ""}" style="${labelCss(look)}">${LB.icon === false ? "" : fa(K.i) + " "}${esc(r.name)}${n && LB.count !== false ? `<small>${n}</small>` : ""}</span>`;
-      return `<div class="lg-pr shp-${shp}${roomCls(look)}${this.hl === r.id ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}" data-room="${r.id}"${ed ? "" : ` data-act="jump" data-uuid="${a.uuid}"`} style="left:${pct(r.x, cols)};top:${pct(r.y, rows)};width:${pct(r.w, cols)};height:${pct(r.h, rows)};${roomCss(look)}z-index:${10 + ranks.get(r.id)};${clip}">${inner}${lbl}${ed && shp !== "poly" ? `<i class="lg-rs"></i>` : ""}</div>`; };
+      return `<div class="lg-pr shp-${shp}${roomCls(look)}${this.hl === r.id ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}" data-room="${r.id}"${ed ? "" : ` data-act="jump" data-uuid="${a.uuid}"`} style="left:${pct(r.x, cols)};top:${pct(r.y, rows)};width:${pct(r.w, cols)};height:${pct(r.h, rows)};${roomCss(look)}z-index:${10 + ranks.get(r.id)};${clip}">${inner}${lbl}${ed && idle && shp !== "poly" ? `<i class="lg-rs"></i>` : ""}</div>`; };
     const empty = !rooms.length && !this.draw && !this.sizing && !this.shellEd;
     const hint = this.pickSize ? "Choisis la pièce dont tu veux reprendre la taille."
-      : this.draw ? (tool === "poly" || tool === "shell" ? "Place les points puis appuie sur Entrée pour fermer le contour." : `Glisse sur la grille pour tracer une ${W}.`)
-      : this.shellEd ? "Déplace un point ou double-clique sur un bord pour en ajouter un."
+      : this.draw ? (tool === "poly" || tool === "shell" ? "Glisse pour dessiner, ou clique point par point puis valide avec Entrée." : `Glisse sur la grille pour tracer une ${W}.`)
+      : this.shellEd ? "Glisse les points. Double-clic pour ajouter, clic droit pour retirer."
       : this.hand ? "Fais glisser le plan pour te déplacer."
-      : ed ? "Déplace une forme ou étire son coin." : "";
+      : "";
     const zoom = `<div class="lg-zoom">
       <button type="button" data-act="hand" aria-pressed="${!!this.hand}" aria-label="Déplacer la vue" title="Déplacer la vue">${fa("fa-hand")}</button>
       <button type="button" data-act="zoom" data-d="-1" data-k="${zk}" aria-label="Réduire">${fa("fa-minus")}</button>
@@ -611,7 +626,7 @@ export class Atelier {
     return `<div class="lg-vwrap">${stage}${tools}${sizing}
       ${hint ? `<div class="lg-guide">${hint}</div>` : ""}
       <div class="lg-map">
-      <div class="lg-planvp${this.hand ? " hand" : ""}${this.pickSize ? " picking" : ""}" data-vp="${zk}" tabindex="0"><div class="lg-plan${this.draw ? " drawing" : ""}${ed ? " ed" : ""}${this.sizing ? " sizing" : ""}" data-floor="${fid}" data-cols="${cols}" data-rows="${rows}" style="--cols:${cols};--rows:${rows};--z:${z}">${shell}${rooms.map(room).join("")}${marks.join("")}${vxs.join("")}${ed && this.sizing ? `<i class="lg-sz e" data-sz="e"></i><i class="lg-sz s" data-sz="s"></i><i class="lg-sz se" data-sz="se"></i>` : ""}</div></div>
+      <div class="lg-planvp${this.hand ? " hand" : ""}${this.pickSize ? " picking" : ""}" data-vp="${zk}" tabindex="0"><div class="lg-plan${this.draw ? " drawing" : ""}${ed ? " ed" : ""}${ed && this.grid ? " grid-on" : ""}${this.shellEd ? " shell-edit" : ""}${this.sizing ? " sizing" : ""}" data-floor="${fid}" data-cols="${cols}" data-rows="${rows}" style="--cols:${cols};--rows:${rows};--z:${z}">${shell}${rooms.map(room).join("")}${marks.join("")}${vxs.join("")}${ed && this.sizing ? `<i class="lg-sz e" data-sz="e"></i><i class="lg-sz s" data-sz="s"></i><i class="lg-sz se" data-sz="se"></i>` : ""}</div></div>
       ${empty ? `<div class="lg-start">
           <b>${V ? "Aucune zone sur ce niveau" : "Aucune pièce à cet étage"}</b>
           ${a.isOwner ? `<button type="button" class="lg-primary" data-act="addroom">${fa("fa-plus")} Ajouter une ${W}</button>` : ""}
@@ -633,6 +648,7 @@ export class Atelier {
     const previousRoom = q(".lg-room.hl")?.dataset.room;
     const sections = [...content.querySelectorAll("details[open]")].map(d => d.dataset.section || "property");
     content.innerHTML = html;
+    if (this.view === "acc") bindAccess(content, this.doc);
     if (previousRoom === this.hl || sections.includes("property")) {
       for (const section of content.querySelectorAll("details")) {
         section.open = sections.includes(section.dataset.section || "property");
@@ -657,9 +673,10 @@ export class Atelier {
       const fit = () => {
         if (!vp.isConnected || vp.clientWidth < 40 || this.manualZoom.has(k)) return;
         this.zoom[k] = this.#fitZ(vp, plan);
-        plan.style.setProperty("--z", this.zoom[k]);
+        this.#scale(plan, this.zoom[k]);
         q("[data-zoomlbl]").textContent = `${Math.round(this.zoom[k] * 100)}%`;
       };
+      if (this.manualZoom.has(k)) this.#scale(plan, this.zoom[k]);
       this.observer = new ResizeObserver(fit);
       this.observer.observe(vp);
       fit();
@@ -669,7 +686,7 @@ export class Atelier {
       }
       if (this._center) this.#centerOn(this._center);
       this._center = null;
-      if (this.pp) this.#ppDraw(plan);
+      if (this.pp) previewPath(plan, this.pp);
     }
     if (restoreFocus && !content.contains(document.activeElement)) {
       content.tabIndex = -1;
@@ -686,7 +703,7 @@ export class Atelier {
     const hov = (ev, on) => { const r = ev.target.closest?.(".lg-room[data-room], .lg-pr[data-room]"); if (r) { const id = r.dataset.room; content.querySelectorAll(`.lg-pr[data-room="${id}"], .lg-room[data-room="${id}"]`).forEach(x => x.classList.toggle("hov", on)); }
       const m = ev.target.closest?.(".lg-line[data-line], .lg-item[data-item], .lg-mk[data-id]"); if (m) { const id = m.dataset.line || m.dataset.item || m.dataset.id; content.querySelectorAll(`.lg-mk[data-id="${id}"], .lg-line[data-line="${id}"], .lg-item[data-item="${id}"]`).forEach(x => x.classList.toggle("hov", on)); } };
     content.addEventListener("mouseover", ev => hov(ev, true)); content.addEventListener("mouseout", ev => hov(ev, false));
-    content.addEventListener("wheel", ev => { const vp = ev.target.closest?.(".lg-planvp"); if (!vp) return; ev.preventDefault(); const k = vp.dataset.vp; this.#setZoom(k, (this.zoom[k] || 1) * (ev.deltaY < 0 ? 1.15 : .87), { x: ev.clientX, y: ev.clientY }); }, { passive: false });
+    content.addEventListener("wheel", ev => { const vp = ev.target.closest?.(".lg-planvp"); if (!vp) return; ev.preventDefault(); if (this.cancelGesture) return; const k = vp.dataset.vp; this.#setZoom(k, (this.zoom[k] || 1) * (ev.deltaY < 0 ? 1.15 : .87), { x: ev.clientX, y: ev.clientY }); }, { passive: false });
     content.addEventListener("contextmenu", ev => { const vx = ev.target.closest?.(".lg-vx"); if (!vx) return; ev.preventDefault(); this.#vxDel(vx).catch(reportError); });
     content.addEventListener("dblclick", ev => this.#vxAdd(ev).catch(reportError));
   }
@@ -695,7 +712,6 @@ export class Atelier {
     this.observer?.disconnect();
     this.closeMenu?.();
     this.cancelGesture?.();
-    this.#ppKeys(false);
     this.area = null;
   }
 
@@ -703,14 +719,25 @@ export class Atelier {
   #setZoom(key, z, around = null) { this.manualZoom.add(key); z = Math.max(.012, Math.min(4, Math.round(z * 1000) / 1000)); const vp = this.element?.querySelector(".lg-planvp"); const p = vp?.querySelector(".lg-plan"); const old = this.zoom[key] || 1; this.zoom[key] = z;
     if (p) { let cx = vp.clientWidth / 2, cy = vp.clientHeight / 2; if (around) { const b = vp.getBoundingClientRect(); cx = around.x - b.left; cy = around.y - b.top; }
       const pb = p.getBoundingClientRect(), vb = vp.getBoundingClientRect(); const px = (vb.left + cx - pb.left) / old, py = (vb.top + cy - pb.top) / old;
-      p.style.setProperty("--z", z); const pb2 = p.getBoundingClientRect(); vp.scrollLeft += (pb2.left + px * z) - (vb.left + cx); vp.scrollTop += (pb2.top + py * z) - (vb.top + cy); }
+      this.#scale(p, z); const pb2 = p.getBoundingClientRect(); vp.scrollLeft += (pb2.left + px * z) - (vb.left + cx); vp.scrollTop += (pb2.top + py * z) - (vb.top + cy); }
     const l = this.element?.querySelector("[data-zoomlbl]"); if (l) l.textContent = `${Math.round(z * 100)}%`; }
   /* centre la vue du plan sur une pièce ou un repère */
   #centerOn(sel) { const vp = this.element?.querySelector(".lg-planvp"); const t = vp?.querySelector(sel); if (!t) return; const b = t.getBoundingClientRect(), v = vp.getBoundingClientRect();
     vp.scrollTo({ left: vp.scrollLeft + (b.left + b.width / 2) - (v.left + v.width / 2), top: vp.scrollTop + (b.top + b.height / 2) - (v.top + v.height / 2), behavior: "smooth" }); }
   #ping(id) { const m = this.element?.querySelector(`.lg-mk[data-id="${id}"]`); if (!m) return; this.#centerOn(`.lg-mk[data-id="${id}"]`); m.classList.remove("ping"); void m.offsetWidth; m.classList.add("ping"); setTimeout(() => m.classList.remove("ping"), 2600); }
   /** rafraîchir sans perdre une saisie en cours */
-  refresh() { if (this.busy) { this.pend = true; return; } const el = this.element; const act = document.activeElement; if (el && act && el.contains(act) && /INPUT|TEXTAREA|SELECT/.test(act.tagName) && !act.classList.contains("lg-add")) { this.pend = true; return; } this.render(); }
+  refresh() {
+    const active = document.activeElement;
+    // Un sélecteur de dimensions ne doit pas bloquer le redimensionnement du plan.
+    if (this.busy || (this.element?.contains(active) &&
+        active.matches("input:not(.lg-add, [data-psz], [data-show-grid]), textarea, select:not([data-psz])") &&
+        !active.closest(".vm-share"))) {
+      this.pend = true;
+      return;
+    }
+    this.pend = false;
+    this.render();
+  }
   #focusRoom(a, roomId) {
     const r = roomOf(a.system, roomId);
     if (!r && roomId !== "_g") return;
@@ -781,7 +808,7 @@ export class Atelier {
       case "lsee": return this.#ping(el.dataset.id);
       case "mkmenu": if (a?.isOwner) this.#mkMenu(el); return;
       case "where": { const P = a.system.place || {}; const api = csmApi(); if (api && P.gal) api.open({ lvl: { k: "surface", gal: P.gal, sys: P.sys, pl: P.pl, ...(P.moon != null ? { moon: P.moon } : {}) } }); return; }
-      case "place": { const p = await pickPlace(a.system.place); if (p === null) return; await a.update({ "system.place": { label: "", gal: null, sys: null, pl: null, moon: null, place: null, full: null, ...p } }); return log(a, "info", `Lieu : ${p.label || "non précisé"}.`); }
+      case "place": { const p = await pickPlace(a.system.place); if (p === null) return; await a.update({ "system.place": { label: "", gal: null, sys: null, pl: null, moon: null, place: null, full: null, ...p } }); return; }
       case "holders": {
         const r = await DialogV2.wait({ window: { title: "Détenteurs", icon: "fa-solid fa-key" }, classes: ["vm-dialog"], position: { width: 560 }, content: `<div class="vm-dlg">${holderChoices(a.system.holders || [])}</div>`, buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (e, b) => readHolders(b.form) }, { action: "no", label: "Annuler" }], rejectClose: false });
         if (!r || r === "no") return; return gmDo("propHolders", { uuid: a.uuid, holders: r }); }
@@ -792,13 +819,12 @@ export class Atelier {
           buttons: [{ action: "ok", label: "Créer", icon: "fa-solid fa-check", default: true, callback: (e, b) => ({ n: b.form.elements.n.value.trim(), d: b.form.elements.d.value }) }, { action: "no", label: "Annuler" }], rejectClose: false });
         if (!r || r === "no" || !r.n) return; const id = rid(); this.#changeView("plan"); this.hl = null; this.multi.clear(); this.floor[a.id] = id; const dim = r.d === "same" ? D : { cols: B[0], rows: B[1] };
         return mut(a, s => { s.floors = (s.floors?.length ? s.floors : F0()); s.floors.push({ id, name: r.n, cols: dim.cols, rows: dim.rows }); return { "system.floors": s.floors }; }); }
-      case "szbase": return this.#resizeFloor(a, this.#curFloor(a), +el.dataset.c, +el.dataset.r);
       case "renfloor": { const f = (a.system.floors || []).find(x => x.id === el.dataset.floor); const n = await askText(isVehicle(a) ? "Renommer le niveau" : "Renommer l'étage", "Nom", f?.name || ""); if (!n) return; return mut(a, s => { s.floors = s.floors?.length ? s.floors : F0(); const x = s.floors.find(y => y.id === el.dataset.floor); if (!x) return false; x.name = n; return { "system.floors": s.floors }; }); }
       case "vtpl": {
         if (!isVehicle(a)) return;
         const env = VTEMPLATES[a.system.env] ? a.system.env : "land";
         const fid = this.#curFloor(a);
-        const saved = await mut(a, s => {
+        return mut(a, s => {
           if (s.rooms.length || s.floors.length > 1 || s.floors[0]?.shell?.length) return false;
           const floor = s.floors[0] || { id: fid, name: "Niveau 1" };
           const { cols, rows } = dimOf(floor);
@@ -809,19 +835,16 @@ export class Atelier {
           }));
           return { "system.floors": [floor], "system.rooms": rooms };
         });
-        if (saved) return log(a, "info", "Zones de départ créées dans Domaine.");
-        return;
       }
       case "addroom": { const r = await askRoom(isVehicle(a)); if (!r) return; this.#changeView("plan"); const fid = this.#curFloor(a); const spot = freeSpot(a.system.rooms || [], fid, 5, 4, ...Object.values(dimOf((a.system.floors || []).find(f => f.id === fid)))); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, ...spot, notes: "", lines: [] };
-        await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id; return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} ajoutée : ${r.name}.`); }
+        await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id; return; }
       case "zord": { const id = el.dataset.room, how = el.dataset.z; if (!id) return; return mut(a, s => { const r = roomOf(s, id); if (!r) return false; const fl = r.floor || "f0"; const L = zSorted((s.rooms || []).filter(x => (x.floor || "f0") === fl)); const i = L.indexOf(r);
         const j = how === "top" ? L.length - 1 : how === "bottom" ? 0 : how === "up" ? Math.min(L.length - 1, i + 1) : Math.max(0, i - 1); if (j === i) return false; L.splice(i, 1); L.splice(j, 0, r); L.forEach((x, k) => { x.z = k; }); return rl(s); }); }
       case "rdel": return this.#removeRooms(a, [el.dataset.room]);
       case "ldel": { const room = el.closest("[data-room]").dataset.room; const lid = el.dataset.line; return mut(a, s => { const L = linesOf(s, room); if (!L) return false; const i = L.findIndex(l => l.id === lid); if (i < 0) return false; L.splice(i, 1); return lineUpdate(s, room); }); }
       case "lput": case "trplace": { const ref = refOf(el); const cur = ref.k === "item" ? mkOfItem(a.items.get(ref.id)) : mkOfLine(linesOf(a.system, ref.room)?.find(l => l.id === ref.id)); this.flash = ref.k === "item" ? { item: ref.id } : { line: ref.id }; setTimeout(() => this.#ping(ref.id), 400); return this.#setMark(a, ref, { px: .5, py: .5, ...(cur === "none" ? { mk: "icon" } : {}) }); }
-      case "udel": return mut(a, s => { s.upgrades = (s.upgrades || []).filter(u => u.id !== el.dataset.up); return { "system.upgrades": s.upgrades }; });
       case "ideposit": return deposit(a, el.dataset.room);
-      case "itake": { const it = a.items.get(el.dataset.item); if (it) return takeBack(a, it); return; }
+      case "itake": { const it = a.items.get(el.dataset.item); if (it) return takeBack(it); return; }
       case "iopen": return a.items.get(el.dataset.item)?.sheet.render(true);
     }
   }
@@ -850,6 +873,11 @@ export class Atelier {
       return this.render();
     }
     if (!a.isOwner) return;
+    if (el.hasAttribute("data-show-grid")) {
+      this.grid = el.checked;
+      this.element.querySelector(".lg-plan")?.classList.toggle("grid-on", this.grid);
+      return;
+    }
     if (el.hasAttribute("data-shape-tool")) {
       if (!this.editing) return;
       if (el.value !== "shellDel") return this.#chooseTool(el.value);
@@ -862,6 +890,7 @@ export class Atelier {
       return mut(a, s => {
         const f = s.floors?.find(x => x.id === fid);
         if (!f?.shell) return false;
+        this.#record(a, { floor: fid, shell: f.shell });
         delete f.shell;
         return { "system.floors": s.floors };
       });
@@ -890,16 +919,26 @@ export class Atelier {
         return lineUpdate(s, room);
       });
     }
-    if (el.dataset.uf) { const uid = el.closest("[data-up]").dataset.up, k = el.dataset.uf; return mut(a, s => { const u = (s.upgrades || []).find(x => x.id === uid); if (!u) return false; u[k] = k === "done" ? el.checked : el.value.trim(); return { "system.upgrades": s.upgrades }; }); }
-    if (el.dataset.acc) return gmDo("access", { vehicle: a.uuid, target: el.dataset.acc, level: el.value });
-    if (el.dataset.actChange === "owner") return gmDo("owner", { vehicle: a.uuid, target: el.value });
   }
   async #key(ev) {
-    if (ev.key === "Escape" && !this.pp) {
+    if (this.pp && !this.cancelGesture && !ev.target.closest("input,textarea,select") &&
+        ["Escape", "Enter", "Backspace"].includes(ev.key)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const plan = this.element?.querySelector(".lg-plan");
+      if (!plan) return;
+      if (ev.key === "Enter") return this.#finishPath(plan, this.pp);
+      if (ev.key === "Escape") this.pp = null;
+      else if (this.pp.length <= 1) this.pp = null;
+      else this.pp.pop();
+      return previewPath(plan, this.pp || []);
+    }
+    if (ev.key === "Escape") {
       if (this.cancelGesture) {
         ev.stopPropagation();
         ev.preventDefault();
         this.cancelGesture();
+        this.pp = null;
         this.busy = false;
         return this.render();
       }
@@ -913,10 +952,10 @@ export class Atelier {
       }
       return this.close();
     }
+    if (this.busy || this.pp) return;
     if (ev.key !== "Enter" && await this.#planKeys(ev)) return;
     const el = ev.target; if (ev.key !== "Enter" || ev.shiftKey) return; const a = this.doc;
     if (el.classList.contains("lg-add") && a?.isOwner) { ev.preventDefault(); const raw = el.value.trim(); if (!raw) return; el.value = "";
-      if (el.dataset.addup) return mut(a, s => { (s.upgrades ||= []).push({ id: rid(), t: raw, done: false }); return { "system.upgrades": s.upgrades }; });
       const room = el.dataset.add; const { t, q } = parseLine(raw); return mut(a, s => { const L = linesOf(s, room); if (!L) return false; L.push({ id: rid(), t, q }); return lineUpdate(s, room); }); }
     if (el.matches("input.lg-lt, input[data-rf=name], input.lg-title, .lg-mt input, input.lg-lq")) { ev.preventDefault(); el.blur(); }
   }
@@ -935,16 +974,30 @@ export class Atelier {
     if (zone.classList.contains("lg-plan")) { if (!lg) return; const g = this.#gridAt(zone, ev.clientX, ev.clientY); return this.#placeMark(a, lg.k === "item" ? { k: "item", id: lg.item } : { k: "line", id: lg.line, room: lg.room }, g, zone.dataset.floor); }
     const room = zone.dataset.room || zone.querySelector("[data-room]")?.dataset.room || zone.closest("[data-room]")?.dataset.room; if (!room) return;
     if (lg?.k === "line") { const before = ev.target.closest(".lg-line")?.dataset.line || null; return mut(a, s => { const A = linesOf(s, lg.room), B = linesOf(s, room); if (!A || !B) return false; const i = A.findIndex(l => l.id === lg.line); if (i < 0) return false; if (lg.room === room && lg.line === before) return false; const [l] = A.splice(i, 1); if (lg.room !== room) { delete l.px; delete l.py; } const j = before ? B.findIndex(x => x.id === before) : -1; if (j >= 0) B.splice(j, 0, l); else B.push(l); return lineUpdate(s, lg.room, room); }); }
-    if (lg?.k === "item") { const it = a.items.get(lg.item); if (it && !slotOf(it) && (it.flags?.[MOD]?.room || "_g") !== room) { if (!await it.update({ [`flags.${MOD}.room`]: room, [`flags.${MOD}.px`]: null, [`flags.${MOD}.py`]: null })) return; return log(a, "info", `${it.name} rangé : ${roomName(a.system, room)}.`); } return; }
-    let data; try { data = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch (e) { return; } if (data?.type !== "Item") return; const it = await fromUuid(data.uuid); if (it?.documentName !== "Item" || it.parent?.id === a.id) return;
-    if (!it.parent) { if (!game.user.isGM) return ui.notifications.warn("Seul le MJ peut ajouter un objet qui n'est sur aucune fiche."); const d = it.toObject(); delete d._id; delete d.folder; delete d.sort; d.flags = { ...(d.flags || {}), [MOD]: { room } }; const [made] = await a.createEmbeddedDocuments("Item", [d]) ?? []; if (!made) return; return log(a, "deposit", `${it.name} ajouté (${roomName(a.system, room)}) par le MJ.`); }
+    if (lg?.k === "item") {
+      const it = a.items.get(lg.item);
+      if (!it || slotOf(it) || (itF(it).room || "_g") === room) return;
+      return it.update({ [`flags.${MOD}.room`]: room, [`flags.${MOD}.px`]: null, [`flags.${MOD}.py`]: null });
+    }
+    let data;
+    try { data = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch { return; }
+    if (data?.type !== "Item") return;
+    const it = await fromUuid(data.uuid);
+    if (it?.documentName !== "Item" || it.parent === a) return;
+    if (!it.parent) {
+      if (!game.user.isGM) return ui.notifications.warn("Seul le MJ peut ajouter un objet qui n'est sur aucune fiche.");
+      const d = it.toObject();
+      delete d._id; delete d.folder; delete d.sort;
+      d.flags = { ...(d.flags || {}), [MOD]: { room } };
+      return a.createEmbeddedDocuments("Item", [d]);
+    }
     if (!it.parent.isOwner) return ui.notifications.warn("Cet objet n'est pas sur un de tes personnages.");
-    const q = qtyOf(it); if (await moveItem(it, a, q, { room })) return log(a, "deposit", `${it.name} ×${q} déposé (${roomName(a.system, room)}) par ${game.user.name}.`);
+    return moveItem(it, a, qtyOf(it), { room });
   }
   #gridAt(plan, x, y) { const b = plan.getBoundingClientRect(); const C = +plan.dataset.cols || 24, Rr = +plan.dataset.rows || 14; return { x: Math.max(0, Math.min(C, (x - b.left) / b.width * C)), y: Math.max(0, Math.min(Rr, (y - b.top) / b.height * Rr)) }; }
   /* pose un repère (meuble ou objet) : il rejoint la pièce visible la plus au premier plan sous le curseur */
   async #placeMark(a, ref, g, fid) {
-    const target = zSorted((a.system.rooms || []).filter(r => (r.floor || "f0") === fid)).reverse().find(r => g.x >= r.x && g.x <= r.x + r.w && g.y >= r.y && g.y <= r.y + r.h);
+    const target = zSorted((a.system.rooms || []).filter(r => (r.floor || "f0") === fid)).reverse().find(r => containsPoint(r, g));
     const fx = T => Math.max(.02, Math.min(.98, (g.x - T.x) / T.w)), fy = T => Math.max(.02, Math.min(.98, (g.y - T.y) / T.h));
     if (ref.k === "item") { const it = a.items.get(ref.id); if (!it || slotOf(it)) return; const P = `flags.${MOD}`;
       if (!target) return it.update({ [`${P}.px`]: null, [`${P}.py`]: null });
@@ -953,47 +1006,128 @@ export class Atelier {
       if (!target) { delete l.px; delete l.py; return lineUpdate(s, ref.room); }
       const T = roomOf(s, target.id); l.px = fx(T); l.py = fy(T); if (mkOfLine(l) === "none") l.mk = "icon"; if (target.id !== ref.room) { A.splice(i, 1); T.lines ||= []; T.lines.push(l); } return lineUpdate(s, ref.room, target.id); });
   }
-  /* points d'une forme libre ou de la coque */
-  async #vxDel(vx) { const a = this.doc; if (!a?.isOwner) return; const i = +vx.dataset.i, who = vx.dataset.vx; const fid = vx.closest(".lg-plan")?.dataset.floor;
-    return mut(a, s => { if (who === "shell") { const f = (s.floors || []).find(x => x.id === fid); if (!f?.shell || f.shell.length <= 3) return false; f.shell.splice(i, 1); return { "system.floors": s.floors }; }
-      const r = roomOf(s, who); if (!r?.pts || r.pts.length <= 3) return false; r.pts.splice(i, 1); Object.assign(r, bboxOf(r.pts)); return rl(s); }); }
+  // Les points de la coque et les points d’une pièce suivent le même parcours.
+  #points(system, floor, id) {
+    if (id === "shell") return system.floors?.find(f => f.id === floor)?.shell;
+    const r = roomOf(system, id);
+    return r?.shape === "poly" && (r.floor || "f0") === floor ? r.pts : null;
+  }
+
+  async #savePoints(a, floor, id, before, points) {
+    if (!usablePolygon(points)) {
+      ui.notifications.warn("Garde au moins trois points qui délimitent une surface.");
+      return this.render();
+    }
+    try {
+      await mut(a, s => {
+        const current = this.#points(s, floor, id);
+        if (!current || current.length !== before.length ||
+            !current.every(([x, y], i) => x === before[i][0] && y === before[i][1])) {
+          throw Error("Le contour a changé entre-temps. Le plan a été actualisé.");
+        }
+        if (id === "shell") {
+          this.#record(a, { floor, shell: current });
+          s.floors.find(f => f.id === floor).shell = points;
+          return { "system.floors": s.floors };
+        }
+        this.#snap(a);
+        Object.assign(roomOf(s, id), bboxOf(points), { pts: points });
+        return rl(s);
+      });
+    } catch (error) {
+      this.render();
+      throw error;
+    }
+  }
+
+  async #vxDel(vx) {
+    const a = this.doc, id = vx.dataset.vx;
+    if (!a?.isOwner || !this.editing || this.busy) return;
+    const floor = vx.closest(".lg-plan").dataset.floor;
+    const points = this.#points(a.system, floor, id);
+    if (!points || points.length <= 3) return;
+    return this.#savePoints(a, floor, id, points, points.filter((_, i) => i !== Number(vx.dataset.i)));
+  }
+
   async #vxAdd(ev) {
-    const plan = ev.target.closest?.(".lg-plan.ed"); const a = this.doc; if (!plan || !a?.isOwner || this.draw) return; const g = this.#gridAt(plan, ev.clientX, ev.clientY); const P = [snap(g.x), snap(g.y)]; const fid = plan.dataset.floor;
-    const ins = pts => { let best = 0, bd = Infinity; for (let i = 0; i < pts.length; i++) { const A = pts[i], B = pts[(i + 1) % pts.length]; const dx = B[0] - A[0], dy = B[1] - A[1]; const L = dx * dx + dy * dy || 1; let u = ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / L; u = Math.max(0, Math.min(1, u)); const d = Math.hypot(A[0] + u * dx - P[0], A[1] + u * dy - P[1]); if (d < bd) { bd = d; best = i; } } pts.splice(best + 1, 0, P); };
-    if (this.shellEd) return mut(a, s => { const f = (s.floors || []).find(x => x.id === fid); if (!f?.shell) return false; ins(f.shell); return { "system.floors": s.floors }; });
-    const pr = ev.target.closest(".lg-pr.shp-poly"); if (!pr || pr.dataset.room !== this.hl) return; return mut(a, s => { const r = roomOf(s, pr.dataset.room); if (!r?.pts) return false; ins(r.pts); Object.assign(r, bboxOf(r.pts)); return rl(s); });
+    const plan = ev.target.closest(".lg-plan.ed"), a = this.doc;
+    if (!plan || !a?.isOwner || this.draw || this.busy || this.hand || this.sizing) return;
+    const id = this.shellEd ? "shell" : ev.target.closest(".lg-pr.shp-poly")?.dataset.room;
+    if (!id || (!this.shellEd && id !== this.hl)) return;
+    const floor = plan.dataset.floor;
+    const current = this.#points(a.system, floor, id);
+    if (!current) return;
+    const g = this.#gridAt(plan, ev.clientX, ev.clientY);
+    const point = [snap(g.x), snap(g.y)];
+    if (current.some(([x, y]) => x === point[0] && y === point[1])) return;
+    const next = current.slice();
+    insertVertex(next, point);
+    return this.#savePoints(a, floor, id, current, next);
   }
-  /* tracé d'une forme libre / coque : aperçu */
-  #ppDraw(plan) { const C = +plan.dataset.cols, Rr = +plan.dataset.rows; let sv = plan.querySelector(".lg-pprev"); if (!sv) { sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); sv.setAttribute("class", "lg-pprev"); sv.setAttribute("viewBox", `0 0 ${C} ${Rr}`); sv.setAttribute("preserveAspectRatio", "none"); plan.appendChild(sv); }
-    const p = this.pp || []; sv.innerHTML = `<polyline points="${p.map(q => q.join(",")).join(" ")}"/>${p.map((q, i) => `<circle cx="${q[0]}" cy="${q[1]}" r="${i ? .22 : .38}" class="${i ? "" : "first"}"/>`).join("")}`; }
-  async #ppFinish(plan) {
-    const a = this.doc; const pts = this.pp; this.pp = null; this.#ppKeys(false); if (!a?.isOwner || !pts || pts.length < 3) return this.render(); const fid = plan.dataset.floor; const V = isVehicle(a);
-    if (this.tool === "shell") { this.draw = false; await mut(a, s => { if (!s.floors?.length) s.floors = F0(); const f = s.floors.find(x => x.id === fid) || s.floors[0]; f.shell = pts; return { "system.floors": s.floors }; }); return log(a, "room", V ? "Coque dessinée." : "Contour dessiné."); }
-    const r = await askRoom(isVehicle(a)); if (!r) return this.render(); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: "poly", pts, ...bboxOf(pts), notes: "", lines: [] }; this.draw = false; this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id;
-    await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${V ? "Zone" : "Pièce"} dessinée : ${r.name}.`);
+
+  async #finishPath(plan, pts) {
+    const a = this.doc, fid = plan.dataset.floor;
+    if (!a?.isOwner || !this.editing || !this.draw) return;
+    if (!usablePolygon(pts)) return ui.notifications.warn("Trace une surface ou place au moins trois points non alignés.");
+    this.pp = null;
+    previewPath(plan, [...pts, pts[0]], true);
+    if (this.tool === "shell") {
+      this.draw = false;
+      return mut(a, s => {
+        if (!s.floors?.length) s.floors = F0();
+        const f = s.floors.find(x => x.id === fid);
+        if (!f) throw Error("Cet étage n’existe plus.");
+        this.#record(a, { floor: fid, shell: f.shell || null });
+        f.shell = pts;
+        return { "system.floors": s.floors };
+      });
+    }
+    const choice = await askRoom(isVehicle(a));
+    if (!choice || !this.rendered || this.#curFloor(a) !== fid) return this.render();
+    const room = { ...choice, id: rid(), floor: fid, shape: "poly", pts, ...bboxOf(pts), notes: "", lines: [] };
+    this.draw = false;
+    this.multi.clear();
+    this.flash = { room: room.id };
+    this.hl = room.id;
+    return mut(a, s => {
+      if (!s.floors.length) s.floors = F0();
+      if (!s.floors.some(f => f.id === fid)) throw Error("Cet étage n’existe plus.");
+      this.#snap(a, [room.id]);
+      s.rooms.push(room);
+      return { ...rl(s), "system.floors": s.floors };
+    });
   }
-  #ppKeys(on) { if (!on) { if (this._ppk) document.removeEventListener("keydown", this._ppk, true); this._ppk = null; return; } if (this._ppk) return;
-    this._ppk = ev => { if (!this.pp) return; const plan = this.element?.querySelector(".lg-plan"); if (!plan) return;
-      if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); this.pp = null; this.#ppKeys(false); plan.querySelector(".lg-pprev")?.remove(); }
-      else if (ev.key === "Enter") { ev.preventDefault(); this.#ppFinish(plan).catch(reportError); }
-      else if (ev.key === "Backspace") { ev.preventDefault(); this.pp.pop(); this.#ppDraw(plan); } };
-    document.addEventListener("keydown", this._ppk, true); }
-  /* plan : glisser la vue, étirer le plan, déplacer / agrandir / remodeler une pièce, déplacer / agrandir un repère, dessiner */
-  #watchGesture(move, up) {
-    this.cancelGesture?.();
+
+  #watchGesture(start, move, up) {
     const scope = new AbortController();
     const opts = { signal: scope.signal };
-    this.cancelGesture = () => { scope.abort(); this.cancelGesture = null; };
-    addEventListener("pointermove", move, opts);
-    addEventListener("pointerup", up, opts);
-    addEventListener("pointercancel", () => {
+    this.cancelGesture = () => {
+      scope.abort();
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.cancelGesture = null;
+    };
+    const cancel = () => {
       this.cancelGesture?.();
       this.busy = false;
+      this.pp = null;
       this.render();
-    }, opts);
+    };
+    const same = fn => ev => { if (ev.pointerId === start.pointerId) fn(ev); };
+    addEventListener("pointermove", same(move), opts);
+    addEventListener("pointerup", same(up), opts);
+    addEventListener("pointercancel", same(cancel), opts);
+    addEventListener("blur", cancel, opts);
+  }
+
+  // Les événements du stylet peuvent arriver plus vite que le rafraîchissement de l’écran.
+  #paint(draw) {
+    if (this.frame != null) return;
+    this.frame = requestAnimationFrame(() => { this.frame = null; draw(); });
   }
 
   #planDown(ev) {
+    if (this.cancelGesture || this.busy || ev.isPrimary === false) return;
     const vp = ev.target.closest(".lg-planvp"); if (!vp || (ev.button !== 0 && ev.button !== 1)) return; const plan = vp.querySelector(".lg-plan"); if (!plan) return; if (!ev.target.closest(".lg-insp")) try { vp.focus({ preventScroll: true }); } catch (e) { console.debug("vehicules-manhwa", e); }
     if (ev.target.closest(".lg-insp")) return;
     const a = this.doc; const ed = !!a?.isOwner && plan.classList.contains("ed"); const C = +plan.dataset.cols, Rr = +plan.dataset.rows; const fid = plan.dataset.floor;
@@ -1003,26 +1137,49 @@ export class Atelier {
     if (this.hand || ev.button === 1 || (!sz && !vx && !mk && !pr && !(this.draw && ed))) {
       ev.preventDefault(); const sx = ev.clientX, sy = ev.clientY, sl = vp.scrollLeft, st = vp.scrollTop; let moved = false; vp.classList.add("panning");
       const mv = e => { const dx = e.clientX - sx, dy = e.clientY - sy; if (Math.abs(dx) + Math.abs(dy) > 4) moved = true; vp.scrollLeft = sl - dx; vp.scrollTop = st - dy; };
-      const up = () => { this.cancelGesture?.(); vp.classList.remove("panning"); if (moved) { const stop = c => { c.stopPropagation(); c.preventDefault(); }; vp.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => vp.removeEventListener("click", stop, { capture: true }), 60); } else if (!pr && !mk && (this.hl || this.multi.size) && !this.hand) { this.hl = null; this.multi.clear(); this.render(); } };
-      this.#watchGesture(mv, up); return; }
+      const up = () => { this.cancelGesture?.(); vp.classList.remove("panning"); if (moved) { const stop = c => { c.stopPropagation(); c.preventDefault(); }; vp.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => vp.removeEventListener("click", stop, { capture: true }), 60); } else if (!pr && !mk && (this.hl || this.multi.size) && !this.hand && !this.shellEd) { this.hl = null; this.multi.clear(); this.render(); } };
+      this.#watchGesture(ev, mv, up); return; }
     if (!ed || ev.button !== 0) return;
     let moved = false; this.busy = true; ev.preventDefault();
-    const finish = async fn => { try { await fn(); } catch (error) { reportError(error); } finally { this.busy = false; if (this.pend) { this.pend = false; this.render(); } } };
-    const drag = (mv, end) => this.#watchGesture(mv, e => {
+    const finish = async fn => {
+      try { await fn(); }
+      catch (error) { this.pend = true; reportError(error); }
+      finally {
+        this.busy = false;
+        if (this.pend) { this.pend = false; this.render(); }
+      }
+    };
+    const drag = (mv, end) => this.#watchGesture(ev, mv, e => {
       this.cancelGesture?.();
       finish(() => end(e));
     });
-    /* 2. étirer le plan (mode « Taille du plan ») */
+    const paint = fn => this.#paint(fn);
+    if (this.draw && (this.tool === "poly" || this.tool === "shell")) {
+      const path = beginPath(plan, ev, this.pp || [], paint);
+      return drag(path.move, e => {
+        const { closed, points } = path.finish(e);
+        if (closed) return this.#finishPath(plan, points);
+        this.pp = points.length ? points : null;
+        previewPath(plan, points);
+      });
+    }
+    /* 2. étirer la grille */
     if (sz) { const b = plan.getBoundingClientRect(), cell = b.width / C, U = usedExt(a.system, fid); let nc = C, nr = Rr;
       const gh = document.createElement("div"); gh.className = "lg-szghost"; gh.style.left = `${plan.offsetLeft}px`; gh.style.top = `${plan.offsetTop}px`; gh.style.width = `${b.width}px`; gh.style.height = `${b.height}px`; gh.innerHTML = `<b>${C} × ${Rr}</b>`; vp.appendChild(gh);
       return drag(e => { if (sz.dataset.sz !== "s") nc = Math.max(U.cols, Math.min(MAXD, Math.round(C + (e.clientX - ev.clientX) / cell))); if (sz.dataset.sz !== "e") nr = Math.max(U.rows, Math.min(MAXD, Math.round(Rr + (e.clientY - ev.clientY) / cell)));
         gh.style.width = `${nc * cell}px`; gh.style.height = `${nr * cell}px`; gh.firstChild.textContent = `${nc} × ${nr}`; vp.scrollLeft = Math.max(vp.scrollLeft, gh.offsetLeft + nc * cell - vp.clientWidth + 30); vp.scrollTop = Math.max(vp.scrollTop, gh.offsetTop + nr * cell - vp.clientHeight + 30); },
         () => { gh.remove(); if (nc === C && nr === Rr) return; return this.#resizeFloor(a, fid, nc, nr); }); }
     /* 3. point d'une forme libre / de la coque */
-    if (vx) { const i = +vx.dataset.i, who = vx.dataset.vx; let g = null;
-      return drag(e => { moved = true; g = this.#gridAt(plan, e.clientX, e.clientY); g = { x: snap(g.x), y: snap(g.y) }; vx.style.left = pct(g.x, C); vx.style.top = pct(g.y, Rr); },
-        () => { if (!moved || !g) return; return mut(a, s => { if (who === "shell") { const f = (s.floors || []).find(x => x.id === fid); if (!f?.shell?.[i]) return false; f.shell[i] = [g.x, g.y]; return { "system.floors": s.floors }; }
-          const r = roomOf(s, who); if (!r?.pts?.[i]) return false; r.pts[i] = [g.x, g.y]; Object.assign(r, bboxOf(r.pts)); return rl(s); }); }); }
+    if (vx) {
+      const id = vx.dataset.vx;
+      const before = this.#points(a.system, fid, id);
+      if (!before?.[Number(vx.dataset.i)]) { this.busy = false; return this.render(); }
+      const gesture = beginVertex(plan, vx, ev, before, paint);
+      return drag(gesture.move, e => {
+        const points = gesture.finish(e);
+        if (points) return this.#savePoints(a, fid, id, before, points);
+      });
+    }
     const g0 = this.#gridAt(plan, ev.clientX, ev.clientY);
     /* 4. repère en forme : agrandir par son coin (autour de son centre) */
     if (mrs && mk) { const ref = refOf(mk); const b = mk.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2, cell = plan.getBoundingClientRect().width / C; let sw = null, sh = null;
@@ -1033,13 +1190,10 @@ export class Atelier {
       e => { const ref = refOf(mk); if (moved) return this.#placeMark(a, ref, this.#gridAt(plan, e.clientX, e.clientY), fid); this.#focusRoom(a, ref.room); this.flash = ref.k === "item" ? { item: ref.id } : { line: ref.id }; return this.render(); });
     /* 6. dessin */
     if (this.draw) { const tool = this.tool || "rect";
-      if (tool === "poly" || tool === "shell") { this.busy = false; const P = [snap(g0.x), snap(g0.y)]; this.pp ||= []; this.#ppKeys(true);
-        if (this.pp.length >= 3 && Math.hypot(P[0] - this.pp[0][0], P[1] - this.pp[0][1]) < .8) return this.#ppFinish(plan).catch(reportError);
-        const last = this.pp[this.pp.length - 1]; if (!last || last[0] !== P[0] || last[1] !== P[1]) this.pp.push(P); this.#ppDraw(plan); return; }
       const ghost = document.createElement("div"); ghost.className = `lg-pr ghost shp-${tool}`; plan.appendChild(ghost); let rect = null;
       return drag(e => { const g = this.#gridAt(plan, e.clientX, e.clientY); const x0 = Math.floor(Math.min(g0.x, g.x)), y0 = Math.floor(Math.min(g0.y, g.y)), x1 = Math.ceil(Math.max(g0.x, g.x)), y1 = Math.ceil(Math.max(g0.y, g.y)); rect = { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) }; ghost.style.left = pct(rect.x, C); ghost.style.top = pct(rect.y, Rr); ghost.style.width = pct(rect.w, C); ghost.style.height = pct(rect.h, Rr); },
         async () => { ghost.remove(); if (!rect || rect.w < 1 || rect.h < 1 || rect.w * rect.h < 2) return; const r = await askRoom(isVehicle(a)); if (!r) return; const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: tool, ...rect, notes: "", lines: [] }; this.draw = false; this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id;
-          await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} dessinée : ${r.name}.`); }); }
+          await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return; }); }
     /* 7a. 2.6 — « même taille que… » : la pièce cliquée donne sa taille à la sélection */
     if (pr && this.pickSize) { const src = roomOf(a.system, pr.dataset.room); const ids = this.pickSize; this.pickSize = null; this.busy = false; if (!src) return this.render(); this.#snap(a);
       return mut(a, s => { for (const id of ids) { const x = roomOf(s, id); if (!x || x.id === src.id) continue; const C2 = +plan.dataset.cols, R2 = +plan.dataset.rows; if (x.pts?.length) x.pts = x.pts.map(q => [x.x + (q[0] - x.x) * (src.w / x.w), x.y + (q[1] - x.y) * (src.h / x.h)]); x.w = Math.min(src.w, C2 - x.x); x.h = Math.min(src.h, R2 - x.y); } return rl(s); }); }
@@ -1057,6 +1211,8 @@ export class Atelier {
           pr.style.left = pct(o.x, C); pr.style.top = pct(o.y, Rr); pr.style.width = pct(o.w, C); pr.style.height = pct(o.h, Rr); marks.forEach(({ m, P }) => { if (!P || P.px == null) return; m.style.left = pct(o.x + P.px * o.w, C); m.style.top = pct(o.y + P.py * o.h, Rr); });
           for (const G of grp) { G.o.x = Math.max(0, Math.min(C - G.x.w, G.x.x + (o.x - r.x))); G.o.y = Math.max(0, Math.min(Rr - G.x.h, G.x.y + (o.y - r.y))); G.el.style.left = pct(G.o.x, C); G.el.style.top = pct(G.o.y, Rr); } },
         () => { if (!moved) { if (shift) { if (this.hl && this.hl !== r.id) this.multi.add(this.hl); if (this.multi.has(r.id)) { this.multi.delete(r.id); if (this.hl === r.id) this.hl = [...this.multi].pop() || null; } else { this.multi.add(r.id); this.hl = r.id; } return this.render(); }
+            // Garder le même élément sous le curseur pour le double-clic sur un bord.
+            if (this.hl === r.id && !this.multi.size && !this.wide) return;
             this.multi.clear(); this.flash = { room: r.id }; this.hl = r.id; this.wide = false; return this.render(); }
           this.#snap(a); return mut(a, s => { const x = roomOf(s, r.id); if (!x) return false; if (x.pts?.length) x.pts = x.pts.map(q => [o.x + (q[0] - x.x) * (o.w / x.w), o.y + (q[1] - x.y) * (o.h / x.h)]); Object.assign(x, o);
             for (const G of grp) { const y = roomOf(s, G.x.id); if (!y) continue; const dx = G.o.x - y.x, dy = G.o.y - y.y; if (y.pts?.length) y.pts = y.pts.map(q => [q[0] + dx, q[1] + dy]); y.x = G.o.x; y.y = G.o.y; } return rl(s); }); }); }
@@ -1069,8 +1225,11 @@ export class Atelier {
     return { toggles, rooms: rooms.map(({ lines, ...room }) => foundry.utils.deepClone(room)) };
   }
   #snap(a, toggles = []) {
+    this.#record(a, this.#layout(a.system.rooms || [], toggles));
+  }
+  #record(a, entry) {
     const stack = this.hist[a.id] ||= [];
-    stack.push(this.#layout(a.system.rooms || [], toggles));
+    stack.push(entry);
     if (stack.length > 60) stack.shift();
     this.redo[a.id] = [];
   }
@@ -1082,6 +1241,15 @@ export class Atelier {
     const saved = await mut(a, s => {
       const entry = from.at(-1);
       if (!entry) return false;
+      if (entry.floor) {
+        const f = s.floors.find(f => f.id === entry.floor);
+        if (!f) return false;
+        previous = { floor: f.id, shell: f.shell || null };
+        if (entry.shell) f.shell = entry.shell;
+        else delete f.shell;
+        this.floor[a.id] = f.id;
+        return { "system.floors": s.floors };
+      }
       const snapshot = new Map(entry.rooms.map(r => [r.id, r]));
       const toggles = new Set(entry.toggles);
       const live = new Map(s.rooms.map(r => [r.id, r]));
@@ -1142,7 +1310,6 @@ export class Atelier {
       }));
       if (moves.length) await a.updateEmbeddedDocuments("Item", moves);
     });
-    return log(a, "room", `Suppression du plan · ${named}`);
   }
   async #planKeys(ev) {
     const t = ev.target; if (t.closest?.("input, textarea, select, [contenteditable]")) return false; const a = this.doc; if (!a?.isOwner || !this.editing || this.view !== "plan") return false;
@@ -1207,7 +1374,19 @@ export class Atelier {
   #preview(el) { const a = this.doc; if (!a) return; const k = el.dataset.rs || el.dataset.rl; const v = el.type === "range" ? +el.value : el.value; for (const id of this.#selIds(a)) { const pr = this.element?.querySelector(`.lg-pr[data-room="${id}"]`); if (!pr) continue;
       if (el.dataset.rs) { const map = { fill: ["--rf", v], fillOp: ["--rfo", v + "%"], border: ["--rc", v], bw: ["--rbw", v + "px"], neon: ["--rneon", v + "px"], neonC: ["--rnc", v] }[k]; if (map) pr.style.setProperty(map[0], map[1]); if (k === "neon") pr.classList.toggle("neon", v > 0); }
       else { const lbl = pr.querySelector(".lg-prn"); if (!lbl) continue; if (k === "size") lbl.style.fontSize = v + "px"; if (k === "color") lbl.style.color = v; if (k === "glow") lbl.style.filter = v ? `drop-shadow(0 0 ${v}px ${lbl.style.color || "currentColor"})` : ""; if (k === "outline") lbl.style.textShadow = `0 0 3px ${v},0 0 2px ${v},0 0 1px ${v}`; } } }
-  async #resizeFloor(a, fid, c, r) { await mut(a, s => { if (!s.floors?.length) s.floors = F0(); const f = s.floors.find(x => x.id === fid) || s.floors[0]; const U = usedExt(s, f.id); f.cols = Math.max(U.cols, clampD(c)); f.rows = Math.max(U.rows, clampD(r)); return { "system.floors": s.floors }; }); this.manualZoom.delete(`${a.id}:${fid}`); delete this.zoom[`${a.id}:${fid}`]; }
+  async #resizeFloor(a, fid, cols, rows) {
+    await mut(a, s => {
+      if (!s.floors?.length) s.floors = F0();
+      const f = s.floors.find(x => x.id === fid);
+      if (!f) throw Error("Cet étage n’existe plus.");
+      const used = usedExt(s, f.id);
+      f.cols = Math.max(used.cols, clampD(cols));
+      f.rows = Math.max(used.rows, clampD(rows));
+      return { "system.floors": s.floors };
+    });
+    this.manualZoom.delete(`${a.id}:${fid}`);
+    delete this.zoom[`${a.id}:${fid}`];
+  }
 }
 /* première place libre sur la grille d'un étage */
 function freeSpot(rooms, fid, w = 5, h = 4, COLS = 24, ROWS = 14) {

@@ -1,6 +1,6 @@
 /* Stockage commun aux lieux et aux véhicules. Aucun cache de documents entre deux opérations. */
 import { MOD } from "./data.js";
-import { actorLock, esc, isVehicle, log, moveItem, qtyOf, slotOf } from "./core.js";
+import { actorLock, esc, isVehicle, moveItem, qtyOf, slotOf } from "./core.js";
 import { isProperty } from "./logement.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -17,12 +17,23 @@ export const roomOf = (a, it) => findRoom(a, it.flags?.[MOD]?.room)?.id || GENER
 export const option = (value, label, active) =>
   `<option value="${esc(value)}"${value === active ? " selected" : ""}>${esc(label)}</option>`;
 
-export function roomOptions(a, active, all = false) {
-  const floors = new Map((a.system.floors ?? []).map(f => [f.id, f.name]));
-  const roomLabel = r => floors.size > 1 && floors.has(r.floor) ? `${floors.get(r.floor)} · ${r.name}` : r.name;
-  return (all ? option("", isVehicle(a) ? "Toutes les zones" : "Toutes les pièces", active) : "")
-    + option(GENERAL, generalName(a), active)
-    + rooms(a).map(r => option(r.id, roomLabel(r), active)).join("");
+// Même ordre dans le sélecteur et dans la liste groupée, sans modifier le plan.
+const alphabet = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+export function roomLabels(a) {
+  const floors = new Map((a.system.floors ?? []).map((f, index) => [f.id, { index, name: f.name }]));
+  const floor = room => floors.get(room.floor || "f0");
+  const labels = new Map([[GENERAL, generalName(a)]]);
+  const ordered = [...rooms(a)].sort((x, y) => (floor(x)?.index ?? 0) - (floor(y)?.index ?? 0)
+    || alphabet.compare(x.name, y.name));
+  for (const r of ordered) {
+    labels.set(r.id, floors.size > 1 && floor(r) ? `${floor(r).name} · ${r.name}` : r.name);
+  }
+  return labels;
+}
+
+export function roomOptions(a, active, all = false, labels = roomLabels(a)) {
+  return (all ? option("", isVehicle(a) ? "Véhicule entier" : "Lieu entier", active) : "")
+    + Array.from(labels, ([id, name]) => option(id, name, active)).join("");
 }
 
 function current(a) {
@@ -79,7 +90,6 @@ export async function copyTemplate(item, dest, room) {
     const [made] = await a.createEmbeddedDocuments("Item", [data]) ?? [];
     if (!made) throw Error("Ajout annulé.");
     const summary = `${made.name} ×${qtyOf(made)} → ${a.name} · ${roomName(a, room)}`;
-    await log(a, "deposit", summary);
     return { made, summary };
   });
 }
@@ -115,10 +125,6 @@ async function transfer(item, destination, n, room) {
   const made = await moveItem(item, dest, quantity(n), { room: isStore(dest) ? room : null });
   if (!made) throw Error("Transfert interrompu.");
   const summary = `${name} ×${n} · ${from} → ${to}`;
-  await Promise.all([
-    isStore(src) && log(src, "withdraw", summary),
-    isStore(dest) && log(dest, "deposit", summary)
-  ]);
   return { summary, made };
 }
 
@@ -161,7 +167,6 @@ export async function relocate(item, stores) {
     });
     if (!updated) throw Error("Déplacement annulé.");
     const summary = `${it.name} → ${roomName(a, answer.room)}`;
-    await log(a, "info", summary);
     return { summary, made: it };
   });
 }
@@ -207,7 +212,6 @@ export async function editLine(store, room, id) {
     if (room !== GENERAL || target !== GENERAL) upd["system.rooms"] = copy.system.rooms;
     if (!await a.update(upd)) throw Error("Enregistrement annulé.");
     const summary = answer.remove ? `Ligne supprimée · ${old.t}` : `${next.t} ×${next.q} · ${roomName(a, target)}`;
-    await log(a, "info", summary);
     return { summary };
   });
 }

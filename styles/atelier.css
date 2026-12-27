@@ -82,43 +82,63 @@
 .vm-atelier .lg-tools button { min-height: 29px; font-size: 12px; padding: 4px 8px; }
 .vm-atelier .lg-tools select { width: 137px; height: 29px; font-size: 12px; }
 .vm-atelier .lg-guide { font-size: 12px; color: #bed6ec; background: #0d233b; padding: 6px 15px; }
-.vm-atelier .lg5 .lg-sizebar { max-height: 36%; overflow: auto; background: #09192c; }
+.vm-atelier .lg-sizebar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px;
+  padding: 6px 15px; background: #0c1d32; border-bottom: 1px solid var(--edge);
+  max-height: 36%; overflow: auto;
+}
+.vm-atelier .lg-sizebar label {
+  display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--dm-text); color: #b7cde3;
+}
+.vm-atelier .lg-sizebar input[type=number], .vm-atelier .lg-sizebar select {
+  width: 70px; color: var(--light); background: #091a2e; border: 1px solid #335677;
+  height: 29px; font: 500 12px var(--dm-text); letter-spacing: 0; padding: 0 5px;
+}
+.vm-atelier .lg-sizebar select { width: 126px; }
+.vm-atelier .lg-sizebar input[type=checkbox] { width: 15px; height: 15px; margin: 0; }
 .vm-atelier .lg-map {
   min-height: 0; min-width: 0; flex: 1; display: flex; position: relative; overflow: hidden;
-  background: radial-gradient(ellipse at 42% 42%, #10335188, transparent 76%), #060f1e;
+  background: #081426;
 }
 .vm-atelier .lg-map .lg-planvp {
   width: 100%; height: 100%; background: none; scrollbar-width: thin; scrollbar-color: #416688 #08172b;
 }
+/* Aucun quadrillage en consultation. En aménagement, le pas des points
+   augmente aux petits zooms pour ne pas former de trame dense. */
 .vm-atelier .lg5 .lg-plan {
-  border-radius: 2px; border-color: #315774; background-color: #0a1a2e; box-shadow: none;
-  background-image: radial-gradient(circle at 1px 1px, #71bcdd54 1px, transparent 1.2px);
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
 }
-.vm-atelier .lg5 .lg-plan.ed {
-  background-image: linear-gradient(#58c5f429 1px, transparent 1px),linear-gradient(90deg, #58c5f429 1px, transparent 1px);
+.vm-atelier .lg5 .lg-plan.ed { background-color: #0a192b; outline: 1px solid #25425b; }
+.vm-atelier .lg5 .lg-plan.grid-on {
+  background-image: radial-gradient(circle at 1px 1px, #91d6f04d 1px, transparent 1.15px);
+  background-size: calc(100% * var(--stride, 1) / var(--cols)) calc(100% * var(--stride, 1) / var(--rows));
+  background-position: -1px -1px;
 }
-.vm-atelier .lg5 .lg-plan:is(.sizing,.drawing) { border-color: var(--glint); }
-.vm-atelier .lg-plan .lg-pr {
-  container: room / inline-size; transition: none;
-  background-image: linear-gradient(155deg, #ffffff08, transparent 65%);
-  overflow: hidden;
+.vm-atelier .lg5 .lg-plan.sizing { outline-color: #78cee7; }
+.vm-atelier .lg5 .lg-sz { background: #87ddf4; box-shadow: none; }
+.vm-atelier .lg-plan .lg-pr { container: room / inline-size; transition: none; overflow: hidden; }
+.vm-atelier .lg5 .lg-plan .lg-pr.st:not(.shp-poly) {
+  background: color-mix(in srgb, var(--rf) var(--rfo), #0c1c30);
 }
-.vm-atelier .lg5 .lg-plan::after {
-  content: ""; pointer-events: none; position: absolute; inset: 0;
-  --tick: linear-gradient(#73dfff, #73dfff);
-  background: var(--tick) left top, var(--tick) left top, var(--tick) right top, var(--tick) right top,
-    var(--tick) left bottom, var(--tick) left bottom, var(--tick) right bottom, var(--tick) right bottom;
-  background-repeat: no-repeat;
-  background-size: 13px 2px, 2px 13px;
+.vm-atelier .lg5 .lg-plan .lg-pr.st:is(.hl,.hov,:hover):not(.shp-poly) {
+  background: color-mix(in srgb, var(--rf) calc(var(--rfo) + 10%), #0c1c30);
+}
+.vm-atelier .lg5 .lg-plan .lg-pr.st.shp-poly:is(.hl,.hov,:hover) polygon {
+  fill: color-mix(in srgb, var(--rf) calc(var(--rfo) + 10%), #0c1c30);
+}
+.vm-atelier .lg-plan.shell-edit :is(.lg-pr,.lg-mk),
+.vm-atelier .lg-plan.drawing :is(.lg-pr,.lg-mk,.lg-vx) { pointer-events: none; }
+.vm-atelier .lg-plan .lg-pr.ghost {
+  z-index: 1010; border-color: var(--glint); background-color: #54d9ff21;
 }
 .vm-atelier .lg5 .lg-plan .lg-mk:not(.shp,.hov,.dot) {
   background: #0c1e35; border: 1px solid var(--rc); color: #e6f4ff; box-shadow: none;
 }
 .vm-atelier .lg5 .lg-plan .lg-mk.dot { background: var(--rc); }
 .vm-atelier .lg5 .lg-pr.shp-rect { border-radius: 2px; }
-.vm-atelier .lg-plan .lg-pr:not(.neon) { animation: none; box-shadow: inset 0 0 0 3px #050f1f88; }
+.vm-atelier .lg-plan .lg-pr:not(.neon) { animation: none; box-shadow: none; }
 .vm-atelier .lg-plan .lg-pr.hl:not(.neon) {
-  box-shadow: inset 0 0 0 2px #e6f8ff, inset 0 0 0 5px #071427c9;
+  box-shadow: inset 0 0 0 1px #e6f8ff;
 }
 .vm-atelier .lg-plan:not(.ed) .lg-pr { cursor: pointer; }
 .vm-atelier .lg-pr .lg-prn {
@@ -224,15 +244,13 @@
 .vm-atelier .lg5 .lg-list .lg-lq { background: #101f39 !important; border-color: #3a5675 !important; font-size: 13px !important; }
 .vm-atelier .lg5 .lg-list :is(.lg-item,.lg-line).flash { outline: 1px solid var(--glint); animation: none !important; }
 
-/* Notes, travaux, journal et accès. */
+/* Notes et accès. */
 .vm-atelier .lg5 .lg-vcard { width: 100%; margin-inline: auto; gap: 16px; }
 .vm-atelier .lg5 .lg-view { padding: clamp(14px, 2cqi, 30px); }
 .vm-atelier .lg5 .lg-vcard > h3 { font: 700 22px var(--dm-title); letter-spacing: .01em; text-transform: none; color: #e8f4ff; }
 .vm-atelier .lg5 .lg-property { display: block; min-width: 0; }
 .vm-atelier .lg-property > * + * { margin-top: 15px; }
 .vm-atelier .lg5 .lg-igrid > label, .vm-atelier .lg5 .lg-irow > b { font: 600 14px var(--dm-title); text-transform: none; letter-spacing: .01em; }
-.vm-atelier .lg5 .lg-log { gap: 7px; }
-.vm-atelier .lg5 .lg-log div { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .vm-atelier .lg5 .lg-view :is(.lg-pb,.lg-mt,input,textarea) { box-shadow: none !important; }
 .vm-atelier .lg5 .lg-view .lg-mt { padding: 0; background: none; border: 0; }
 .vm-atelier .lg5 .lg-view .lg-mt span { color: #b6d5f3; font: 600 14px var(--dm-title); text-transform: none; letter-spacing: 0; }
@@ -249,7 +267,9 @@
   .vm-atelier :is(.lg-floor,.lg-tools,.lg-zoom) { padding: 5px 7px; gap: 4px; }
   .vm-atelier .lg-floor label :is(i,span), .vm-atelier .lg-tools button i:not(:only-child) { display:none; }
   .vm-atelier .lg-floor button, .vm-atelier .lg-floor button.lg-primary { padding-inline: 8px; font-size: 12px; }
-  .vm-atelier .lg-tools select { width: 114px; }
+  .vm-atelier .lg-tools select { width: 128px; }
+  .vm-atelier .lg-sizebar { padding: 5px 7px; gap: 5px 8px; }
+  .vm-atelier .lg-sizebar input[type=number] { width: 56px; }
   .vm-atelier .lg-tools button { padding: 4px 6px; }
   .vm-atelier .lg5 .lg-list { padding-inline: 9px; }
 }
@@ -264,8 +284,6 @@
   .vm-atelier .lg-section { min-height: 39px; margin: 0; padding-block: 4px; }
   .vm-atelier .lg-section button { min-height: 28px; font-size: 12px; }
   .vm-atelier .lg-list button.lg-pick { padding: 6px 9px; min-height: 40px; }
-  .vm-atelier .lg5 .lg-log > div { flex-wrap: wrap; }
-  .vm-atelier .lg5 .lg-log > div small { flex: 1 0 100%; }
   .vm-atelier .lg-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
   .vm-atelier .lg-tools select { flex: none; }
   .vm-atelier .lg-guide { font-size: 11px; padding: 3px 8px; }
@@ -283,10 +301,10 @@
   .vm-atelier .lg-start button { min-height: 26px; padding-block: 4px; font-size: 12px; margin: 0; }
   .vm-atelier .lg5 .lg-tools button { font-size: 11px; padding: 4px 5px; }
   .vm-atelier .lg-tools button[data-act=tool] i, .vm-atelier [data-act=sizing] i { display: none; }
-  .vm-atelier .lg5 .lg-tools select { font-size: 11px; width: 104px; }
+  .vm-atelier .lg5 .lg-tools select { font-size: 11px; width: 120px; }
 }
 @container lg (max-height: 475px) {
-  .vm-atelier .lg-body.v-plan.editing:not(:has(.drawing)) .lg-guide { display: none; }
+  .vm-atelier .lg-body.v-plan.editing .lg-guide { font-size: 11px; padding: 2px 6px; }
   .vm-atelier .lg5 .lg-tools { padding-block: 3px; }
   .vm-atelier .lg5 .lg-sizebar { max-height: 68px; }
   .vm-atelier .lg-start { gap: 3px; }

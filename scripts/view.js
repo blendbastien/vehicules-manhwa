@@ -100,22 +100,6 @@ function crewTab(vm) {
     ${vm.showCrew ? `<div class="vm-posts">${cards || `<div class="vm-empty big">${fa("fa-users")}Aucun poste. Ajoute-en pour ce véhicule.</div>`}</div>` : `<div class="vm-empty big">${fa("fa-person-rays")}Pas de postes d'équipage pour ce véhicule.${vm.canEdit ? " Coche « Postes d'équipage » pour en créer." : ""}</div>`}</div>`;
 }
 
-/* ── onglet Journal ── */
-function logTab(vm) {
-  return `<div class="vm-log">${vm.log.map(l => `<div class="vm-lrow k-${esc(l.k)}"><span class="ic">${fa(l.icon)}</span><div><b>${esc(l.txt)}</b><small>${esc(l.u)} · ${esc(l.when)}</small></div></div>`).join("") || `<div class="vm-empty big">${fa("fa-feather")}Le journal de bord est vide.</div>`}</div>`;
-}
-
-/* ── onglet Accès ── */
-function accessTab(vm) {
-  const A = vm.access; const lv = { edit: "Peut modifier", view: "Peut voir", none: "Aucun accès" };
-  const row = r => `<div class="vm-arow"><i class="dot" style="background:${esc(r.color)}"></i><b>${esc(r.name)}</b><small>${esc(r.src)}</small><span class="grow"></span>
-    ${A.manage && !r.owner ? `<select data-vmf="access" data-user="${r.id}">${Object.entries(lv).map(([k, n]) => `<option value="${k}" ${r.level === k ? "selected" : ""}>${n}</option>`).join("")}</select>` : `<span class="lv ${r.level}">${r.owner ? "Propriétaire" : lv[r.level]}</span>`}</div>`;
-  return `<div class="vm-access"><p class="vm-hint">${A.manage ? "Tu peux donner l'accès à ton véhicule aux membres de tes groupes et à tes amis. « Peut modifier » permet d'installer et retirer des pièces, de déposer et reprendre dans la soute." : "Seul le propriétaire (ou le MJ) gère les accès."}</p>
-    <h4>${fa("fa-key")} Accès actuels</h4><div class="vm-alist">${A.rows.map(row).join("") || `<div class="vm-empty">Personne.</div>`}</div>
-    ${A.manage ? `<h4>${fa("fa-user-group")} Groupes et amis</h4><div class="vm-alist">${A.candidates.map(row).join("") || `<div class="vm-empty">Aucun membre de groupe ni ami avec un compte joueur.</div>`}</div>` : ""}
-    ${vm.isGM ? `<h4>${fa("fa-crown")} Propriétaire (MJ)</h4>${globalThis.MANHWA?.pickers ? `<div data-vmf="owner" class="vm-ownpick">${globalThis.MANHWA.pickers.field({ mode: "user", name: "vmowner", multi: false, selected: A.ownerId ? [A.ownerId] : [], placeholder: "Pseudo du joueur ou nom de son personnage…" })}</div>` : `<select data-vmf="owner"><option value="">— aucun —</option>${A.users.map(u => `<option value="${u.id}" ${u.id === A.ownerId ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>`}` : ""}</div>`;
-}
-
 /* ── onglet Fiche (MJ) ── */
 function specTab(vm) {
   const g = vm.gm; const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(n)}</option>`).join("");
@@ -136,7 +120,7 @@ function specTab(vm) {
   </div>`;
 }
 
-export const TABS = [["plan", "Plan", "fa-compass-drafting"], ["cargo", "Soute", "fa-boxes-stacked"], ["crew", "Équipage", "fa-users"], ["log", "Journal", "fa-book"], ["access", "Accès", "fa-key"], ["spec", "Fiche", "fa-screwdriver-wrench"]];
+export const TABS = [["plan", "Plan", "fa-compass-drafting"], ["cargo", "Soute", "fa-boxes-stacked"], ["crew", "Équipage", "fa-users"], ["access", "Accès", "fa-key"], ["spec", "Fiche", "fa-screwdriver-wrench"]];
 /* ── bandeau « SYSTÈME » (fenêtre système façon ORV, comme le Journal des scénarios) ── */
 function topBar(vm) {
   const used = vm.slots.reduce((n, s) => n + s.used, 0), tot = vm.slots.reduce((n, s) => n + s.total, 0);
@@ -152,7 +136,7 @@ function topBar(vm) {
 
 export function renderSheet(vm) {
   const tabs = TABS.filter(t => t[0] !== "spec" || vm.isGM);
-  const body = { plan: planTab, cargo: cargoTab, crew: crewTab, log: logTab, access: accessTab, spec: specTab }[vm.tab] || planTab;
+  const body = { plan: planTab, cargo: cargoTab, crew: crewTab, access: v => v.access, spec: specTab }[vm.tab] || planTab;
   return `<div class="vm-wrap env-${vm.env.key}">${topBar(vm)}${header(vm)}
     <nav class="vm-tabs">${tabs.map(([k, n, i]) => `<a class="${vm.tab === k ? "on" : ""}" data-vm="tab" data-tab="${k}">${fa(i)}<span>${n}</span>${k === "cargo" && vm.cargo.length ? `<em>${vm.cargo.length}</em>` : ""}</a>`).join("")}<a class="vm-dom" data-vm="domaine" data-tooltip="Déposer ou reprendre des objets dans Domaine">${fa("fa-box-open")}<span>Stockage</span></a></nav>
     <div class="vm-body">${body(vm)}</div></div>`;

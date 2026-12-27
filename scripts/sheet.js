@@ -1,6 +1,7 @@
 /* Véhicules Manhwa — fiche du véhicule (ActorSheetV2). */
-import { MOD, SLOTS, SLOT_KEYS, ENVS, SIZES, STATS, STAT_KEYS, FAMILIES, UNIVERSES, RANKS, HULL_STATES, compute, tierOf, fmtBonus, fmtStat, fmtN, sizeSlots, baseStats, DEFAULT_POSTS, BONUS_KEYS } from "./data.js";
-import { esc, isEquipped, setting, myCharacters, installed, cargoItems, partOfItem, slotOf, qtyOf, moveItem, log, gmDo, LOG_ICONS, isVehicle, usersOwning, actorLock } from "./core.js";
+import { MOD, SLOTS, SLOT_KEYS, ENVS, SIZES, STATS, STAT_KEYS, FAMILIES, UNIVERSES, RANKS, compute, tierOf, fmtBonus, fmtStat, fmtN, sizeSlots, baseStats, DEFAULT_POSTS, BONUS_KEYS } from "./data.js";
+import { esc, isEquipped, setting, myCharacters, installed, cargoItems, partOfItem, slotOf, qtyOf, moveItem, isVehicle, actorLock } from "./core.js";
+import { renderAccess, bindAccess } from "./access.js";
 import { renderSheet } from "./view.js";
 
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -33,8 +34,7 @@ export class VehicleSheet extends ActorSheetV2 {
       docked: (s.docked || []).map(u => fromUuidSync(u)).filter(Boolean).map(v => ({ uuid: v.uuid, name: v.name, img: v.img, size: SIZES[v.system?.size]?.name || "" })),
       showCrew: s.showCrew, crewNeed: C.eff.crew, passengers: C.eff.passengers,
       posts: (s.posts || []).map(p => { const x = p.uuid ? fromUuidSync(p.uuid) : null; return { id: p.id, name: p.name, filled: !!p.uuid, actor: vis(x) ? { name: x.name, img: x.img } : null }; }),
-      log: (s.log || []).slice(0, 150).map(l => ({ ...l, icon: LOG_ICONS[l.k] || "fa-feather", when: new Date(l.t).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) })),
-      access: this.#access(),
+      access: this.tab === "access" ? renderAccess(a) : "",
       gm: gm ? { families: Object.fromEntries(Object.entries(FAMILIES).map(([k, f]) => [k, `${f.name} (${ENVS[f.env].name.toLowerCase()}${f.uni ? " · " + UNIVERSES[f.uni].toLowerCase() : ""})`])), envs: Object.fromEntries(Object.entries(ENVS).map(([k, e]) => [k, e.name])), sizes: Object.fromEntries(Object.entries(SIZES).map(([k, z]) => [k, z.name])), ranks: RANKS,
         baseRows: STAT_KEYS.map(k => ({ key: k, name: STATS[k].name, icon: STATS[k].icon, unit: STATS[k].unit, value: Number(s.base?.[k]) || 0 })), slotsOverride: s.slotsOverride || {}, sizeDefault: { ...sizeSlots(s.size, setting("sizeSlots")), ...(s.env !== "land" ? { wheels: 0 } : {}) },
         sizeDefaultTxt: SIZES[s.size]?.name || "" } : null
@@ -42,26 +42,9 @@ export class VehicleSheet extends ActorSheetV2 {
     return vm;
   }
 
-  #access() {
-    const a = this.document, s = a.system; const manage = game.user.isGM || s.owner === game.user.id;
-    const lvOf = u => { const l = a.ownership?.[u.id] ?? a.ownership?.default ?? 0; return l >= 3 ? "edit" : l >= 1 ? "view" : "none"; };
-    const players = game.users.filter(u => !u.isGM);
-    const rows = players.filter(u => lvOf(u) !== "none" || u.id === s.owner).map(u => ({ id: u.id, name: u.name, color: u.color?.css ?? u.color ?? "#8ea0c8", level: lvOf(u), owner: u.id === s.owner, src: u.id === s.owner ? "propriétaire" : "" }));
-    const cand = new Map();
-    if (manage) {
-      const ownerUser = game.users.get(s.owner) || game.user; const mine = game.actors.filter(x => !isVehicle(x) && x.testUserPermission(ownerUser, "OWNER") && x.hasPlayerOwner);
-      const addActor = (uuid, src) => { const x = fromUuidSync(uuid); if (!x) return; for (const u of usersOwning(x)) if (u.id !== s.owner && !rows.some(r => r.id === u.id) && !cand.has(u.id)) cand.set(u.id, { id: u.id, name: u.name, color: u.color?.css ?? u.color ?? "#8ea0c8", level: "none", src: `${src} · ${x.name}` }); };
-      try { const parties = globalThis.MANHWA?.parties?.() ?? (game.settings.get("manhwa-sheet", "parties")?.list || []); for (const p of parties) if (p.members.some(m => mine.some(c => c.uuid === m.uuid))) for (const m of p.members) addActor(m.uuid, `groupe ${p.name}`); } catch (e) { console.debug("vehicules-manhwa", e); }
-      const walk = l => { for (const n of l || []) { if (n.folder) walk(n.children); else if (n.uuid) addActor(n.uuid, "ami"); } };
-      for (const c of mine) walk(c.system?.carnet?.friends);
-      if (game.user.isGM) for (const u of players) if (!rows.some(r => r.id === u.id) && !cand.has(u.id)) cand.set(u.id, { id: u.id, name: u.name, color: u.color?.css ?? u.color ?? "#8ea0c8", level: "none", src: "joueur" });
-    }
-    return { manage, rows, candidates: [...cand.values()], users: players.map(u => ({ id: u.id, name: u.name })), ownerId: s.owner };
-  }
-
   async _renderHTML() { return renderSheet(this.#vm()); }
   _replaceHTML(html, content) {
-    const y = content.querySelector(".vm-body")?.scrollTop || 0; content.innerHTML = html; const b = content.querySelector(".vm-body"); if (b) b.scrollTop = y; globalThis.MANHWA?.pickers?.bind(content);
+    const y = content.querySelector(".vm-body")?.scrollTop || 0; content.innerHTML = html; const b = content.querySelector(".vm-body"); if (b) b.scrollTop = y; if (this.tab === "access") bindAccess(content, this.document);
     const warn = err => { console.error(MOD, err); ui.notifications.warn(esc(err.message)); };
     if (!content.dataset.vmBound) { content.dataset.vmBound = "1"; content.addEventListener("click", ev => this.#click(ev).catch(warn)); content.addEventListener("change", ev => this.#change(ev).catch(warn)); content.addEventListener("dragover", ev => ev.preventDefault()); content.addEventListener("drop", ev => this.#drop(ev).catch(warn)); }
   }
@@ -73,8 +56,14 @@ export class VehicleSheet extends ActorSheetV2 {
       case "tab": this.tab = el.dataset.tab; return this.render();
       case "domaine": return globalThis.VEHICULES?.logement?.(a.uuid);
       case "jump": { this.tab = "plan"; const sec = this.element.querySelector(`#vm-slot-${el.dataset.slot}`); sec?.scrollIntoView({ behavior: "smooth", block: "center" }); sec?.classList.add("flash"); setTimeout(() => sec?.classList.remove("flash"), 900); return; }
-      case "stage": { const v = Number(el.dataset.v); await a.update({ "system.hullStage": v }); return log(a, "hull", `Coque : ${HULL_STATES[v]}.`); }
-      case "hull": { const d = Number(el.dataset.d) * (ev.shiftKey ? 10 : 1); const v = await actorLock(a, async () => { const vm = this.#vm(); const v = Math.max(0, Math.min(vm.hull.max, vm.hull.cur + d)); await a.update({ "system.hull": v }); return v; });; return; }
+      case "stage": return a.update({ "system.hullStage": Number(el.dataset.v) });
+      case "hull": {
+        const d = Number(el.dataset.d) * (ev.shiftKey ? 10 : 1);
+        return actorLock(a, () => {
+          const { hull } = this.#vm();
+          return a.update({ "system.hull": Math.max(0, Math.min(hull.max, hull.cur + d)) });
+        });
+      }
       case "pin": { const { pinHud } = await import("./hud.js"); await pinHud(a); return this.render(); }
       case "img": return new foundry.applications.apps.FilePicker.implementation({ type: "image", current: a.img, callback: p => a.update({ img: p, "prototypeToken.texture.src": p }) }).browse();
       case "install": return this.#install(el.dataset.slot);
@@ -83,7 +72,7 @@ export class VehicleSheet extends ActorSheetV2 {
       case "deposit": return this.#deposit();
       case "withdraw": return this.#withdraw(id);
       case "dock": return this.#dock();
-      case "undock": { await actorLock(a, () => a.update({ "system.docked": (a.system.docked || []).filter(u => u !== el.dataset.uuid) })); const v = fromUuidSync(el.dataset.uuid); return log(a, "withdraw", `${v?.name || "Un véhicule"} quitte la soute.`); }
+      case "undock": return actorLock(a, () => a.update({ "system.docked": (a.system.docked || []).filter(u => u !== el.dataset.uuid) }));
       case "addPost": return actorLock(a, () => { const posts = [...(a.system.posts || []), { id: foundry.utils.randomID(), name: (DEFAULT_POSTS[a.system.env] || DEFAULT_POSTS.land)[(a.system.posts || []).length] || "Nouveau poste", uuid: "" }]; return a.update({ "system.posts": posts }); });
       case "delPost": return actorLock(a, () => a.update({ "system.posts": (a.system.posts || []).filter(p => p.id !== id) }));
       case "unassign": return this.#setPost(id, "");
@@ -100,8 +89,6 @@ export class VehicleSheet extends ActorSheetV2 {
       case "hull": { const vm = this.#vm(); return a.update({ "system.hull": Math.max(0, Math.min(vm.hull.max, Number(v) || 0)) }); }
       case "showCrew": return a.update({ "system.showCrew": v });
       case "postName": { const id = el.closest("[data-id]").dataset.id; return actorLock(a, () => a.update({ "system.posts": a.system.posts.map(p => p.id === id ? { ...p, name: v } : p) })); }
-      case "access": { await gmDo("access", { vehicle: a.uuid, target: el.dataset.user, level: v }); return; }
-      case "owner": { const t = el.tagName === "SELECT" ? v : (el.querySelector('input[name="vmowner"]')?.value || ""); if (t === (a.system.owner || "")) return; await gmDo("owner", { vehicle: a.uuid, target: t }); return; }
       case "family": case "env": case "size": case "rank": case "rarity": case "origin": { const upd = { [`system.${f}`]: v }; if (f === "family") { const P = FAMILIES[v]; if (P) { upd["system.env"] = P.env; upd["system.size"] = P.size; } } return a.update(upd); }
       case "base": return a.update({ [`system.base.${el.dataset.k}`]: Number(v) || 0 });
       case "slot": { const k = el.dataset.k; return a.update(v === "" ? { [`system.slotsOverride.-=${k}`]: null } : { [`system.slotsOverride.${k}`]: Math.max(0, Number(v) || 0) }); }
@@ -116,10 +103,10 @@ export class VehicleSheet extends ActorSheetV2 {
     if (data.type !== "Item") return; const it = await fromUuid(data.uuid); if (!it) return;
     if (it.parent?.id === a.id) return;
     const slot = ev.target.closest("[data-slot]")?.dataset.slot;
-    if (!it.parent) { if (!game.user.isGM) return ui.notifications.warn("Seul le MJ peut ajouter un objet qui n'est sur aucune fiche."); const d = it.toObject(); delete d._id; const p = partOfItem(it); if (slot) { d.flags = { ...(d.flags || {}), [MOD]: { slot, bonus: p?.slot === slot ? p.bonus : {}, env: p?.env || [] } }; } await a.createEmbeddedDocuments("Item", [d]); return log(a, slot ? "install" : "deposit", `${it.name} ${slot ? `installé (${SLOTS[slot].name})` : "ajouté à la soute"} par le MJ.`); }
+    if (!it.parent) { if (!game.user.isGM) return ui.notifications.warn("Seul le MJ peut ajouter un objet qui n'est sur aucune fiche."); const d = it.toObject(); delete d._id; const p = partOfItem(it); if (slot) { d.flags = { ...(d.flags || {}), [MOD]: { slot, bonus: p?.slot === slot ? p.bonus : {}, env: p?.env || [] } }; } return a.createEmbeddedDocuments("Item", [d]); }
     if (!it.parent.isOwner) return ui.notifications.warn("Cet objet n'est pas sur un de tes personnages.");
     if (slot) return this.#doInstall(it, slot);
-    return this.#doDeposit(it, qtyOf(it));
+    return moveItem(it, this.document, qtyOf(it));
   }
 
   /* ── installer ── */
@@ -142,14 +129,13 @@ export class VehicleSheet extends ActorSheetV2 {
     const from = it.parent?.name || "";
     await moveItem(it, a, 1, { slot, bonus: p && !custom ? p.bonus : {}, env: p?.env || [], from });
     ui.notifications.info(`${it.name} installé sur ${a.name}.`);
-    return log(a, "install", `${it.name} installé (${SLOTS[slot].name})${from ? ` depuis ${from}` : ""}.`);
   }
   async #uninstall(id) {
     const a = this.document; const it = a.items.get(id); if (!it) return; const chars = myCharacters();
     const form = await dlg("Retirer la pièce", `<div class="vm-dlg"><p>Où ranger <b>${esc(it.name)}</b> ?</p><select name="to">${chars.map(c => `<option value="${c.uuid}">Sur ${esc(c.name)}</option>`).join("")}<option value="hold">Dans la soute du véhicule</option></select></div>`, { icon: "fa-solid fa-wrench", ok: "Retirer" });
-    const to = form?.elements?.to?.value; if (!to) return; const slot = slotOf(it);
-    if (to === "hold") { await it.update({ [`flags.${MOD}.-=slot`]: null, [`flags.${MOD}.-=bonus`]: null }); return log(a, "remove", `${it.name} retiré (${SLOTS[slot]?.name}) et rangé dans la soute.`); }
-    const dest = await fromUuid(to); await moveItem(it, dest, qtyOf(it)); return log(a, "remove", `${it.name} retiré (${SLOTS[slot]?.name}) et rendu à ${dest.name}.`);
+    const to = form?.elements?.to?.value; if (!to) return;
+    if (to === "hold") return it.update({ [`flags.${MOD}.-=slot`]: null, [`flags.${MOD}.-=bonus`]: null });
+    return moveItem(it, await fromUuid(to), qtyOf(it));
   }
   async #editPart(id) {
     const a = this.document; const it = a.items.get(id); if (!it || !game.user.isGM) return; const p = partOfItem(it) || { slot: slotOf(it), bonus: {} }; const b = it.flags?.[MOD]?.bonus || p.bonus || {};
@@ -162,7 +148,6 @@ export class VehicleSheet extends ActorSheetV2 {
     for (const k of SLOT_KEYS) { const v = Number(form.elements[`s.${k}`].value) || 0; if (v) nb.slots[k] = v; }
     if (!Object.keys(nb.slots).length) delete nb.slots;
     await it.update({ [`flags.${MOD}.slot`]: form.elements.slot.value, [`flags.${MOD}.-=bonus`]: null }); await it.setFlag(MOD, "bonus", nb);
-    return log(a, "info", `Bonus de ${it.name} réglés par le MJ.`);
   }
 
   /* ── soute ── */
@@ -170,16 +155,18 @@ export class VehicleSheet extends ActorSheetV2 {
     const chars = myCharacters(); const list = []; for (const c of chars) for (const it of c.items) if (!isEquipped(it)) list.push({ it, c });
     if (!list.length) return ui.notifications.info("Aucun objet non équipé sur tes personnages.");
     const form = await dlg("Déposer dans la soute", `<div class="vm-dlg"><input type="search" class="vm-q" placeholder="Rechercher…"><div class="vm-picks tall">${list.map((x, i) => `<label class="vm-pick"><input type="checkbox" name="i${i}"><img src="${esc(x.it.img)}"><span><b>${esc(x.it.name)}</b><small class="who">sur ${esc(x.c.name)}</small></span>${qtyOf(x.it) > 1 ? `<input type="number" name="q${i}" min="1" max="${qtyOf(x.it)}" value="${qtyOf(x.it)}" class="vm-qty">` : ""}</label>`).join("")}</div></div>`, { icon: "fa-solid fa-box-open", ok: "Déposer", width: 560, render: (ev, d) => { const root = d.element; const q = root.querySelector(".vm-q"); q?.addEventListener("input", () => root.querySelectorAll(".vm-pick").forEach(l => l.style.display = l.textContent.toLowerCase().includes(q.value.toLowerCase()) ? "" : "none")); } });
-    if (!form?.elements) return; const names = [];
-    for (let i = 0; i < list.length; i++) if (form.elements[`i${i}`]?.checked) { const q = Number(form.elements[`q${i}`]?.value) || 1; names.push(`${list[i].it.name}${q > 1 ? ` ×${q}` : ""} (${list[i].c.name})`); await moveItem(list[i].it, this.document, q); }
-    if (names.length) return log(this.document, "deposit", `Déposé : ${names.join(", ")}.`);
+    if (!form?.elements) return;
+    for (let i = 0; i < list.length; i++) {
+      if (!form.elements[`i${i}`]?.checked) continue;
+      const q = Number(form.elements[`q${i}`]?.value) || 1;
+      await moveItem(list[i].it, this.document, q);
+    }
   }
-  async #doDeposit(it, q) { const from = it.parent.name; await moveItem(it, this.document, q); return log(this.document, "deposit", `Déposé : ${it.name}${q > 1 ? ` ×${q}` : ""} (${from}).`); }
   async #withdraw(id) {
     const a = this.document; const it = a.items.get(id); if (!it) return; const chars = myCharacters(); if (!chars.length) return ui.notifications.warn("Tu n'as aucun personnage.");
     const form = await dlg("Reprendre", `<div class="vm-dlg"><p><b>${esc(it.name)}</b></p><label>Sur<select name="to">${chars.map(c => `<option value="${c.uuid}">${esc(c.name)}</option>`).join("")}</select></label>${qtyOf(it) > 1 ? `<label>Quantité<input type="number" name="q" min="1" max="${qtyOf(it)}" value="${qtyOf(it)}"></label>` : ""}</div>`, { icon: "fa-solid fa-hand-holding", ok: "Reprendre" });
-    if (!form?.elements) return; const dest = await fromUuid(form.elements.to.value); const q = Number(form.elements.q?.value) || 1; const name = it.name;
-    await moveItem(it, dest, q); return log(a, "withdraw", `Repris : ${name}${q > 1 ? ` ×${q}` : ""} par ${dest.name}.`);
+    if (!form?.elements) return; const dest = await fromUuid(form.elements.to.value); const q = Number(form.elements.q?.value) || 1;
+    return moveItem(it, dest, q);
   }
   async #dock() {
     const a = this.document; const mySize = SIZES[a.system.size]?.order ?? 1;
@@ -188,10 +175,20 @@ export class VehicleSheet extends ActorSheetV2 {
     const form = await dlg("Garer un véhicule à bord", `<div class="vm-dlg"><div class="vm-picks">${list.map((v, i) => `<label class="vm-pick"><input type="radio" name="pick" value="${i}"><img src="${esc(v.img)}"><span><b>${esc(v.name)}</b><small>${esc(SIZES[v.system.size]?.name)}</small></span></label>`).join("")}</div></div>`, { icon: "fa-solid fa-anchor", ok: "Garer" });
     const i = form?.elements?.pick?.value; if (i === undefined || i === "") return; return this.#doDock(list[Number(i)]);
   }
-  async #doDock(v) { const a = this.document; if ((SIZES[v.system.size]?.order ?? 1) >= (SIZES[a.system.size]?.order ?? 1)) return ui.notifications.warn(`${v.name} est trop grand pour la soute de ${a.name}.`); const added = await actorLock(a, async () => { if ((a.system.docked || []).includes(v.uuid)) return false; await a.update({ "system.docked": [...(a.system.docked || []), v.uuid] }); return true; }); if (!added) return; return log(a, "deposit", `${v.name} garé à bord.`); }
+  async #doDock(v) {
+    const a = this.document;
+    if ((SIZES[v.system.size]?.order ?? 1) >= (SIZES[a.system.size]?.order ?? 1)) return ui.notifications.warn(`${v.name} est trop grand pour la soute de ${a.name}.`);
+    return actorLock(a, () => {
+      if ((a.system.docked || []).includes(v.uuid)) return;
+      return a.update({ "system.docked": [...(a.system.docked || []), v.uuid] });
+    });
+  }
 
   /* ── équipage ── */
-  async #setPost(id, uuid) { const a = this.document; const posts = await actorLock(a, async () => { const posts = a.system.posts.map(p => p.id === id ? { ...p, uuid } : p); await a.update({ "system.posts": posts }); return posts; }); const p = posts.find(x => x.id === id); const x = uuid ? fromUuidSync(uuid) : null; return log(a, "crew", x ? `${x.name} prend le poste ${p.name}.` : `Poste ${p.name} libéré.`); }
+  async #setPost(id, uuid) {
+    const a = this.document;
+    return actorLock(a, () => a.update({ "system.posts": a.system.posts.map(p => p.id === id ? { ...p, uuid } : p) }));
+  }
   async #assign(id) {
     const list = game.actors.filter(x => !isVehicle(x) && (game.user.isGM || x.testUserPermission(game.user, "LIMITED"))).sort((p, q) => (q.hasPlayerOwner - p.hasPlayerOwner) || p.name.localeCompare(q.name, "fr"));
     const form = await dlg("Affecter au poste", `<div class="vm-dlg"><input type="search" class="vm-q" placeholder="Rechercher…"><div class="vm-picks tall">${list.map((x, i) => `<label class="vm-pick"><input type="radio" name="pick" value="${i}"><img src="${esc(x.img)}"><span><b>${esc(x.name)}</b><small>${x.hasPlayerOwner ? "personnage" : "PNJ"}</small></span></label>`).join("")}</div></div>`, { icon: "fa-solid fa-user-pen", ok: "Affecter", render: (ev, d) => { const root = d.element; const q = root.querySelector(".vm-q"); q?.addEventListener("input", () => root.querySelectorAll(".vm-pick").forEach(l => l.style.display = l.textContent.toLowerCase().includes(q.value.toLowerCase()) ? "" : "none")); } });

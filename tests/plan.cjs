@@ -49,7 +49,7 @@ async function scenarios(browser) {
   const boot = async (user = "player") => {
     await p.goto(`http://127.0.0.1:${server.address().port}/tests/fixture.html?user=${user}`);
     await p.waitForFunction(() => window.fixture?.ready);
-    assert.equal(await find('[data-do="info"]').count(), 0);
+    assert.equal(await find('[data-do="info"],[data-do="log"]').count(), 0);
   };
 
   await boot();
@@ -75,7 +75,7 @@ async function scenarios(browser) {
     }
     requestAnimationFrame(check);
   });
-  for (const view of ["plan", "log", "plan"]) {
+  for (const view of ["plan", "plan", "plan"]) {
     await enter(view);
     if (view === "plan") await selectRoom("reserve");
     await back();
@@ -93,7 +93,8 @@ async function scenarios(browser) {
   await p.keyboard.press("Escape");
   await wait(".dm-root");
   await enter();
-  for (const tab of ["info", "up", "acc", "log", "plan"]) {
+  assert.equal(await find('[data-v="log"],[data-v="up"]').count(), 0);
+  for (const tab of ["info", "acc", "plan"]) {
     await click(`.lg-tabs [data-v="${tab}"]`);
     await wait(`.lg-body.v-${tab}`);
   }
@@ -126,7 +127,7 @@ async function scenarios(browser) {
   assert.match(await find("[data-item=elixir]").textContent(), /Élixir actualisé/);
   assert.deepEqual(await read(() => flashes), []);
   assert.deepEqual(await read(() => fixture.events.filter(([key]) => key.startsWith("close"))), []);
-  console.log("OK · retours sans fermeture ni animation, filtres, cinq onglets et ouverture de la réserve");
+  console.log("OK · retours sans fermeture ni animation, filtres, trois onglets et ouverture de la réserve");
 
   await boot("viewer");
   const original = await house();
@@ -152,7 +153,25 @@ async function scenarios(browser) {
 
   await boot();
   await enter();
+  const background = () => find(".lg-plan").evaluate(el => getComputedStyle(el).backgroundImage);
+  assert.equal(await background(), "none");
   await act("editplan");
+  await wait(".lg-plan.ed");
+  assert.match(await background(), /radial-gradient/);
+  await act("sizing");
+  await click("[data-show-grid]");
+  assert.equal(await background(), "none");
+  await click("[data-show-grid]");
+  assert.match(await background(), /radial-gradient/);
+  assert.deepEqual(await house(), before);
+  const preset = find("[data-psz=preset]");
+  const size = await preset.evaluate(el => [...el.options].find(o => +o.value.split("x")[0] > 24).value);
+  const [cols, rows] = size.split("x");
+  await preset.selectOption(size);
+  await wait(`.lg-plan[data-cols="${cols}"]`);
+  assert.equal(await find("[data-psz=rows]").inputValue(), String(Math.max(+rows, +await find("[data-psz=rows]").getAttribute("min"))));
+  await act("sizing");
+  console.log("OK · grille discrète en aménagement, masquage local et redimensionnement immédiat");
   await act("addfloor");
   await confirm("n", "Combles");
   await p.waitForFunction(() => fixture.house.system.floors.length === 2);
