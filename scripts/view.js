@@ -154,6 +154,6 @@ export function renderSheet(vm) {
   const tabs = TABS.filter(t => t[0] !== "spec" || vm.isGM);
   const body = { plan: planTab, cargo: cargoTab, crew: crewTab, log: logTab, access: accessTab, spec: specTab }[vm.tab] || planTab;
   return `<div class="vm-wrap env-${vm.env.key}">${topBar(vm)}${header(vm)}
-    <nav class="vm-tabs">${tabs.map(([k, n, i]) => `<a class="${vm.tab === k ? "on" : ""}" data-vm="tab" data-tab="${k}">${fa(i)}<span>${n}</span>${k === "cargo" && vm.cargo.length ? `<em>${vm.cargo.length}</em>` : ""}</a>`).join("")}<a class="vm-dom" data-vm="domaine" data-tooltip="Plan des zones, objets à déplacer et dessin, dans Domaine">${fa("fa-map")}<span>Zones (Domaine)</span></a></nav>
+    <nav class="vm-tabs">${tabs.map(([k, n, i]) => `<a class="${vm.tab === k ? "on" : ""}" data-vm="tab" data-tab="${k}">${fa(i)}<span>${n}</span>${k === "cargo" && vm.cargo.length ? `<em>${vm.cargo.length}</em>` : ""}</a>`).join("")}<a class="vm-dom" data-vm="domaine" data-tooltip="Déposer ou reprendre des objets dans Domaine">${fa("fa-box-open")}<span>Stockage</span></a></nav>
     <div class="vm-body">${body(vm)}</div></div>`;
 }

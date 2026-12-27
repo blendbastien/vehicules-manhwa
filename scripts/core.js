@@ -1,5 +1,5 @@
 /* Véhicules Manhwa — outils communs : relais MJ (socket), déplacement d'objets, journal, droits, création depuis un objet. */
-import { MOD, TYPE, CAT, FAMILIES, familyOf, baseStats, partInfo, DEFAULT_POSTS, SIZES } from "./data.js";
+import { MOD, TYPE, CAT, FAMILIES, familyOf, baseStats, partInfo, DEFAULT_POSTS, SIZES, compute } from "./data.js";
 
 export const esc = s => foundry.utils.escapeHTML(String(s ?? ""));
 export const isVehicle = a => a?.type === TYPE;
@@ -22,7 +22,17 @@ export function partOfItem(it) {
   const own = it.flags?.[MOD]; if (own?.slot && own.bonus) return { slot: own.slot, env: own.env || [], bonus: own.bonus };
   return partInfo({ name: it.name, flags: it.flags?.[CAT] || {}, category: it.system?.category || "" });
 }
-export const qtyOf = it => { const q = Number(it.system?.quantity); return Number.isFinite(q) ? q : 1; };
+export function qtyOf(it) {
+  const q = Number(it?.system?.quantity ?? 1);
+  return Number.isSafeInteger(q) && q >= 0 ? q : 0;
+}
+const isStorage = a => isVehicle(a) || a?.type === `${MOD}.property`;
+export function isEquipped(it) {
+  if (isStorage(it.parent)) return false;
+  const s = it.parent?.system;
+  return !!(it.system?.equipped || (it.id && (s?.equippedBag === it.id || s?.equippedTitle === it.id ||
+    s?.equippedBags?.includes(it.id) || s?.equippedTitles?.includes(it.id))));
+}
 export const isVehicleItem = it => { const f = it.flags?.[CAT] || {}; if (partOfItem(it)) return false; const fam = familyOf({ name: it.name, cat: f.cat || "", sub: f.sub || "", category: it.system?.category || "" }); return !!fam; };
 
 /* verrous par clé partagés avec Manhwa Sheet, le Gacha et le Catalogue (globalThis) : un personnage ou un véhicule n'est touché que par
@@ -33,32 +43,124 @@ export const actorLock = (actor, fn) => withLock(`actor:${actor?.uuid || actor}`
 /** deux acteurs sous verrou (ordre fixe par uuid : pas d'interblocage) */
 export const pairLock = (a, b, fn) => { if (!b || a === b || a?.uuid === b?.uuid) return actorLock(a, fn); const [x, y] = [a, b].sort((p, q) => String(p.uuid).localeCompare(String(q.uuid))); return actorLock(x, () => actorLock(y, fn)); };
 
-/** déplace qty exemplaires d'un objet vers un autre acteur : 1) retrait de la source, 2) copie chez la destination, sous verrou des deux ;
- * si la copie échoue, la source est rendue (jamais de doublon : rien n'est créé avant d'avoir été retiré) */
-export async function moveItem(item, dest, qty = 1, flags = {}) {
-  const src = item.parent; return pairLock(src, dest, () => moveItemLocked(item, dest, qty, flags));
+/* Le rangement et les repères appartiennent au lieu. Conserver les données de tous
+ * les autres modules ainsi que les éventuels drapeaux métier de Domaine. */
+function clearPlacement(data) {
+  const f = data.flags?.[MOD];
+  if (!f) return;
+  for (const key of ["room", "mk", "px", "py", "sw", "sh", "slot", "bonus", "env", "from"]) delete f[key];
+  if (!Object.keys(f).length) delete data.flags[MOD];
 }
-async function moveItemLocked(item, dest, qty, flags) {
-  item = item.parent?.items.get(item.id) || item;   /* relu sous verrou */
-  const have = qtyOf(item); qty = Math.max(1, Math.min(qty, have || 1)); if (!have) return null;
-  const data = item.toObject(); delete data._id; delete data.folder; delete data.sort;
-  foundry.utils.setProperty(data, "system.quantity", qty);
+
+/* La comparaison complète ne concerne que les homonymes dans la même pièce.
+ * Deux armes de rang, munitions, enchantements ou provenance différents restent séparées. */
+function stackKey(data) {
+  const { _id, _stats, sort, folder, system, flags, ...rest } = data;
+  const key = { ...rest, system: { ...system }, flags: { ...flags } };
+  delete key.system.quantity;
+  if (key.flags[MOD]) key.flags[MOD] = { ...key.flags[MOD] };
+  clearPlacement(key);
+  return JSON.stringify(key);
+}
+
+function findStack(dest, data, qty, room) {
+  if (data.system?.quantity == null) return;
+  let key;
+  return dest.items.find(other => {
+    if (other.name !== data.name || other.type !== data.type || other.system?.quantity == null ||
+        slotOf(other) || isEquipped(other) || !qtyOf(other) || !Number.isSafeInteger(qtyOf(other) + qty)) return false;
+    if (isStorage(dest) && (other.flags?.[MOD]?.room || "_g") !== (room || "_g")) return false;
+    key ??= stackKey(data);
+    return stackKey(other.toObject()) === key;
+  });
+}
+
+function checkDestination(dest, flags, qty) {
+  if (flags.slot) {
+    if (!isVehicle(dest) || qty !== 1) throw new Error("Installation impossible.");
+    const parts = installed(dest).map(it => ({ slot: slotOf(it), bonus: partOfItem(it)?.bonus }));
+    const slot = compute(dest.system, parts, setting("sizeSlots")).slots[flags.slot];
+    if (!slot || slot.used >= slot.total) throw new Error("Cet emplacement n’est plus disponible.");
+  }
+  if (flags.room && flags.room !== "_g" && !dest.system.rooms?.some(r => r.id === flags.room)) {
+    throw new Error("Cette pièce n’existe plus.");
+  }
+}
+
+/* Un hook Foundry peut annuler une opération sans lever d’exception. Vérifier
+ * aussi la collection après chaque écriture, y compris lors de la restitution. */
+async function setQuantity(item, qty) {
+  const updated = await item.update({ "system.quantity": qty });
+  const saved = item.parent.items.get(item.id);
+  if (!updated || !saved || qtyOf(saved) !== qty) throw new Error("La modification de la quantité a été refusée.");
+  return saved;
+}
+
+async function removeQuantity(item, qty) {
+  const src = item.parent;
+  const have = qtyOf(item);
+  if (src.items.get(item.id) !== item || have < qty) throw new Error("L’objet n’est plus disponible.");
+  if (have > qty) return setQuantity(item, have - qty);
+  const removed = await item.delete();
+  if (!removed || src.items.has(item.id)) throw new Error("Le retrait de l’objet a été refusé.");
+}
+
+async function createItem(actor, data, keepId = false) {
+  const [made] = await actor.createEmbeddedDocuments("Item", [data], { keepId }) ?? [];
+  if (!made || !actor.items.get(made.id)) throw new Error("La création de l’objet a été refusée.");
+  return made;
+}
+
+/** Déplace exactement qty exemplaires. Aucun ajout tant que le retrait n’est pas confirmé. */
+export async function moveItem(item, dest, qty = 1, flags = {}) {
+  const src = item?.parent;
+  if (!src?.items || !dest?.items || src.uuid === dest.uuid) throw new Error("Choisis deux inventaires différents.");
+  return pairLock(src, dest, () => moveItemLocked(src, item, dest, qty, flags));
+}
+
+async function moveItemLocked(src, item, dest, qty, flags) {
+  for (const a of [src, dest]) {
+    if (!a.isToken && game.actors.get(a.id) !== a) throw new Error("Cet inventaire n’est plus disponible.");
+    if (!a.isOwner) throw new Error("Tu dois pouvoir modifier les deux inventaires.");
+  }
+  if (src.items.get(item.id) !== item) throw new Error("Cet objet n’est plus dans l’inventaire.");
+  if (isEquipped(item)) throw new Error("Retire d’abord cet équipement sur la fiche du personnage.");
+  if (isVehicle(src) && slotOf(item) && isStorage(dest)) throw new Error("Démonte d’abord cette pièce sur la fiche du véhicule.");
+  const have = qtyOf(item);
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > have) throw new Error("Quantité incorrecte ou stock insuffisant.");
+  checkDestination(dest, flags, qty);
+
+  const back = have === qty ? item.toObject() : null;
+  const data = item.toObject();
+  delete data._id;
+  delete data.folder;
+  delete data.sort;
+  if (data.system?.quantity != null) data.system.quantity = qty;
   if (data.system && "equipped" in data.system) data.system.equipped = false;
-  data.flags = data.flags || {}; data.flags[MOD] = { ...(data.flags[MOD] || {}) }; delete data.flags[MOD].slot; delete data.flags[MOD].bonus;
-  Object.assign(data.flags[MOD], flags);
-  /* empile dans la soute si un objet identique (même nom, même origine Catalogue) y est déjà */
-  const stack = !flags.slot && dest.items.find(i => !slotOf(i) && (i.flags?.[MOD]?.room || "") === (flags.room || "") && i.name === data.name && (i.flags?.[CAT]?.id || "") === (data.flags?.[CAT]?.id || "") && i.type === data.type);
-  const back = item.toObject(); const parent = item.parent;
-  if (have > qty) await item.update({ "system.quantity": have - qty }); else await item.delete();
+  clearPlacement(data);
+  if (isStorage(dest) && Object.keys(flags).length) {
+    data.flags ??= {};
+    data.flags[MOD] = { ...data.flags[MOD], ...flags };
+  }
+
+  await removeQuantity(item, qty);
   try {
-    let created;
-    if (stack) { await stack.update({ "system.quantity": qtyOf(stack) + qty }); created = stack; }
-    else [created] = await dest.createEmbeddedDocuments("Item", [data]);
-    return created;
+    // Un autre joueur a pu déplacer ou modifier la pile pendant le retrait.
+    const stack = !flags.slot && findStack(dest, data, qty, flags.room);
+    if (stack) return await setQuantity(stack, qtyOf(stack) + qty);
+    return await createItem(dest, data);
   } catch (err) {
-    console.error(MOD, "transfert interrompu, objet rendu", err);
-    try { const it = parent?.items.get(back._id); if (it) await it.update({ "system.quantity": qtyOf(it) + qty }); else await parent.createEmbeddedDocuments("Item", [back], { keepId: true }); } catch (e2) { console.error(MOD, e2); }
-    throw err;
+    try {
+      if (have > qty) {
+        const remaining = src.items.get(item.id);
+        if (!remaining) throw new Error("Pile source introuvable.");
+        await setQuantity(remaining, qtyOf(remaining) + qty);
+      } else await createItem(src, back, true);
+    } catch (refundError) {
+      console.error(MOD, "Échec de la restitution", src.uuid, dest.uuid, back ?? data, qty, err, refundError);
+      throw new Error("Restitution impossible. Préviens le MJ et vérifie les deux inventaires avant de réessayer.", { cause: refundError });
+    }
+    throw new Error("Transfert interrompu. L’objet a été rendu à son inventaire d’origine.", { cause: err });
   }
 }
 
@@ -115,33 +217,50 @@ export function profileFromFamily(fam, rank) {
 }
 
 /* le MJ met en service le véhicule d'un joueur : l'objet quitte son inventaire, la fiche Véhicule apparaît, le joueur en est propriétaire */
-onGm("create", async ({ itemUuid, family, name, rank, owner: ownerIn }, userId) => {
-  let owner = ownerIn;
-  const user = game.users.get(userId); let sys, img = null, nm = name, source = null;
-  if (itemUuid) {
-    const it = await fromUuid(itemUuid); if (!it?.parent) return { ok: false, msg: "Objet introuvable." };
-    if (!it.parent.testUserPermission(user, "OWNER")) return { ok: false, msg: "Tu ne possèdes pas ce personnage." };
-    sys = profileFromItem(it); img = it.img; nm = nm || it.name; source = it.toObject();
-    if (!owner && user.isGM) owner = game.users.find(u => !u.isGM && it.parent.testUserPermission(u, "OWNER"))?.id || userId;
-  } else { if (!user.isGM) return { ok: false, msg: "Seul le MJ crée un véhicule sans objet." }; sys = profileFromFamily(family || "autre", rank); nm = nm || FAMILIES[family]?.name || "Véhicule"; }
-  const ownerId = owner || (user.isGM ? "" : userId);
-  const ownership = { default: 0 }; if (ownerId) ownership[ownerId] = 3;
+onGm("create", async ({ itemUuid, family, name, rank, owner }, userId) => {
+  const user = game.users.get(userId);
+  const item = itemUuid ? await fromUuid(itemUuid) : null;
+  if (itemUuid && !item?.parent) return { ok: false, msg: "Objet introuvable." };
+  if (!item && !user.isGM) return { ok: false, msg: "Seul le MJ crée un véhicule sans objet." };
+  if (item && !item.parent.testUserPermission(user, "OWNER")) return { ok: false, msg: "Tu ne possèdes pas ce personnage." };
   const folder = await vehicleFolder();
-  /* sous verrou du personnage : l'objet est relu, la fiche créée d'abord, l'objet retiré ensuite (avant : objet détruit si la création échouait ; deux demandes sur une pile → deux fiches pour un seul objet retiré) */
-  const srcActor = itemUuid ? (await fromUuid(itemUuid))?.parent : null;
-  const a = await (srcActor ? actorLock(srcActor, () => createVehicle()) : createVehicle());
-  if (!a) return { ok: false, msg: "L'objet n'est plus dans l'inventaire." };
+  return item ? actorLock(item.parent, createVehicle) : createVehicle();
+
   async function createVehicle() {
-  let it = null; if (itemUuid) { it = await fromUuid(itemUuid); if (!it?.parent || qtyOf(it) < 1) return null; }
-  const made = await Actor.create({ name: nm, type: TYPE, img: img || "icons/svg/anchor.svg", folder: folder.id, ownership, system: { ...sys, owner: ownerId, log: [{ t: Date.now(), u: user.name, k: "create", txt: itemUuid ? `${nm} mis en service par ${user.name}.` : `${nm} créé par le MJ.` }] }, flags: { [MOD]: source ? { source } : {} }, prototypeToken: { name: nm, actorLink: true, texture: { src: img || "icons/svg/anchor.svg" } } });
-  if (it) { try { if (qtyOf(it) > 1) await it.update({ "system.quantity": qtyOf(it) - 1 }); else await it.delete(); } catch (err) { console.error(MOD, err); await made.delete(); throw err; } }
-  return made; }
-  return { ok: true, msg: `${nm} est en service.`, value: a.uuid };
+    if (item && (isStorage(item.parent) || item.parent.items.get(item.id) !== item || !item.parent.testUserPermission(user, "OWNER") ||
+        qtyOf(item) < 1 || !isVehicleItem(item) || isEquipped(item))) {
+      return { ok: false, msg: "Ce véhicule n’est plus disponible. Vérifie ton inventaire et ton équipement." };
+    }
+    const ownerId = user.isGM
+      ? owner || (item ? game.users.find(u => !u.isGM && item.parent.testUserPermission(u, "OWNER"))?.id || userId : "")
+      : userId;
+    const ownership = { default: 0 };
+    if (ownerId) ownership[ownerId] = 3;
+    const sys = item ? profileFromItem(item) : profileFromFamily(family || "autre", rank);
+    const nm = name || item?.name || FAMILIES[family]?.name || "Véhicule";
+    const img = item?.img || "icons/svg/anchor.svg";
+    const txt = item ? `${nm} mis en service par ${user.name}.` : `${nm} créé par le MJ.`;
+    const made = await Actor.create({
+      name: nm, type: TYPE, img, folder: folder.id, ownership,
+      system: { ...sys, owner: ownerId, log: [{ t: Date.now(), u: user.name, k: "create", txt }] },
+      flags: { [MOD]: item ? { source: item.toObject() } : {} },
+      prototypeToken: { name: nm, actorLink: true, texture: { src: img } }
+    });
+    if (!made) return { ok: false, msg: "La création de la fiche du véhicule a été annulée." };
+    if (item) {
+      try { await removeQuantity(item, 1); }
+      catch (err) {
+        if (!await made.delete()) throw new Error("Vérifie la fiche du véhicule et l’inventaire auprès du MJ.", { cause: err });
+        return { ok: false, msg: "Retrait de l’objet refusé. Mise en service annulée." };
+      }
+    }
+    return { ok: true, msg: `${nm} est en service.`, value: made.uuid };
+  }
 });
 /* droits : le propriétaire (ou le MJ) donne « modifier » (OWNER), « voir » (OBSERVER) ou rien */
 onGm("access", async ({ vehicle, target, level }, userId) => {
   const v = await fromUuid(vehicle); const u = game.users.get(userId); const t = game.users.get(target);
-  if (!v || !t) return { ok: false, msg: "Introuvable." };
+  if (!isStorage(v) || !t || !u) return { ok: false, msg: "Introuvable." };
   if (!u.isGM && v.system.owner !== userId) return { ok: false, msg: "Seul le propriétaire gère les droits." };
   if (target === v.system.owner && !u.isGM) return { ok: false, msg: "Le propriétaire garde ses droits." };
   const lv = { edit: 3, view: 2, none: 0 }[level] ?? 0;
@@ -149,7 +268,7 @@ onGm("access", async ({ vehicle, target, level }, userId) => {
   return { ok: true, msg: `Droits de ${t.name} mis à jour.` };
 });
 onGm("owner", async ({ vehicle, target }, userId) => {
-  const v = await fromUuid(vehicle); const u = game.users.get(userId); if (!v) return { ok: false, msg: "Introuvable." };
+  const v = await fromUuid(vehicle); const u = game.users.get(userId); if (!isStorage(v) || !u || (target && !game.users.get(target))) return { ok: false, msg: "Introuvable." };
   if (!u.isGM && v.system.owner !== userId) return { ok: false, msg: "Seul le propriétaire peut céder le véhicule." };
   const upd = { "system.owner": target || "" }; if (target) upd[`ownership.${target}`] = 3;
   await v.update(upd); return { ok: true, msg: "Propriétaire changé." };

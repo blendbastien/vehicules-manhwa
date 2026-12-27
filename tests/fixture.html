@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Domaine · Simulation Foundry VTT 13</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* Cadre minimal d'ApplicationV2. Les styles du module sont chargés depuis son manifeste. */
+    * { box-sizing: border-box }
+    :root { color-scheme: dark; font: 14px Arial, sans-serif; --font-size-14: 14px; --input-height: 32px }
+    body { margin: 0; height: 100dvh; overflow: hidden; background: radial-gradient(ellipse at 38% 30%, #1c283b, #080c14) }
+    h1,h2,h3,h4,h5 { margin: 0; font: inherit }
+    button,input,select,textarea { font: inherit; color: inherit; border: 1px solid #525b6a; border-radius: 4px; background: #192133; padding: 5px 8px }
+    button,a,select { cursor: pointer }
+    button:disabled { cursor: default }
+    .application { position: absolute; display: flex; flex-direction: column; overflow: hidden; margin: 0; padding: 0;
+      border: 1px solid #505969; border-radius: 6px; background: #151721; color: #eee; box-shadow: 0 8px 36px #000b }
+    .window-header { flex: 0 0 36px; display: flex; align-items: center; padding: 0 10px; gap: 8px; background: #0e1624 }
+    .window-title { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+    .header-control { background: transparent; padding: 2px 6px; border: none; font-size: 19px }
+    .window-content { flex: 1; min-height: 0; overflow: auto; position: relative; padding: 1rem }
+    .application.dialog .window-content { display: flex; flex-direction: column }
+    .dialog-form { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px }
+    .dialog-content { flex: 1; min-height: 0; overflow: auto }
+    .form-footer { display: flex; gap: 8px }
+    .form-footer > button { flex: 1 }
+    .backdrop { position: fixed; inset: 0; background: #01050d80 }
+    /* Symboles de secours hors Foundry, sans appel externe à Font Awesome. */
+    :where(.fa-solid,.fa-regular,.fas,.far) { display: inline-block; font: normal 1em/1 "DejaVu Sans"; text-align: center; width: 1em }
+    :where(.fa-solid,.fa-regular,.fas,.far)::before { content: "◇" }
+    .fa-house::before,.fa-house-chimney::before { content: "⌂" }
+    .fa-ship::before,.fa-anchor::before,.fa-sailboat::before { content: "⚓︎" }
+    .fa-plus::before { content: "+" }
+    .fa-xmark::before { content: "×" }
+    .fa-minus::before { content: "−" }
+    .fa-check::before { content: "✓" }
+    .fa-arrow-up::before,.fa-upload::before { content: "↑" }
+    .fa-arrow-down::before,.fa-download::before { content: "↓" }
+    .fa-arrow-right::before,.fa-arrow-right-long::before { content: "→" }
+    .fa-arrow-left::before,.fa-arrow-left-long::before { content: "←" }
+    .fa-arrow-right-arrow-left::before,.fa-right-left::before { content: "⇄" }
+    .fa-chevron-right::before { content: "›" }
+    .fa-chevron-left::before { content: "‹" }
+    .fa-chevron-down::before { content: "⌄" }
+    .fa-ellipsis::before { content: "⋯" }
+    .fa-ellipsis-vertical::before { content: "⋮" }
+    .fa-magnifying-glass::before { content: "⚲"; display: inline-block; transform: rotate(-42deg) }
+    .fa-box::before,.fa-box-open::before,.fa-cube::before,.fa-box-archive::before,.fa-boxes-stacked::before { content: "⬡" }
+    .fa-gear::before,.fa-gears::before,.fa-cog::before { content: "⚙" }
+    .fa-eye::before { content: "◉" }
+    .fa-key::before { content: "⚿" }
+    .fa-feather::before,.fa-pen::before { content: "✎" }
+    .fa-star::before { content: "★" }
+    .fa-list::before,.fa-bars::before { content: "☰" }
+    .fa-map::before,.fa-vector-square::before { content: "▦" }
+  </style>
+</head>
+<body class="theme-dark">
+  <script type="module" src="./fixture.js"></script>
+</body>
+</html>

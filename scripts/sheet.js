@@ -1,13 +1,13 @@
 /* Véhicules Manhwa — fiche du véhicule (ActorSheetV2). */
-import { MOD, SLOTS, SLOT_KEYS, ENVS, SIZES, STATS, STAT_KEYS, FAMILIES, RANKS, HULL_STATES, compute, tierOf, fmtBonus, fmtStat, fmtN, sizeSlots, baseStats, DEFAULT_POSTS, BONUS_KEYS } from "./data.js";
-import { esc, setting, myCharacters, installed, cargoItems, partOfItem, slotOf, qtyOf, moveItem, log, gmDo, LOG_ICONS, isVehicle, usersOwning, actorLock } from "./core.js";
+import { MOD, SLOTS, SLOT_KEYS, ENVS, SIZES, STATS, STAT_KEYS, FAMILIES, UNIVERSES, RANKS, HULL_STATES, compute, tierOf, fmtBonus, fmtStat, fmtN, sizeSlots, baseStats, DEFAULT_POSTS, BONUS_KEYS } from "./data.js";
+import { esc, isEquipped, setting, myCharacters, installed, cargoItems, partOfItem, slotOf, qtyOf, moveItem, log, gmDo, LOG_ICONS, isVehicle, usersOwning, actorLock } from "./core.js";
 import { renderSheet } from "./view.js";
 
 const { ActorSheetV2 } = foundry.applications.sheets;
 const { DialogV2 } = foundry.applications.api;
 const RANK_COL = { F: "#9aa4b8", E: "#7ee08a", D: "#5ab8ff", C: "#b47bff", B: "#ffcf4a", A: "#ff8a3a", S: "#ff4d6d", SS: "#ff3df0", SSS: "#ffffff" };
-export const rankColor = r => { try { const c = globalThis.MANHWA?.config?.(); const x = c?.ranks?.find(k => String(k.key).toUpperCase() === String(r).toUpperCase() || String(k.name).toUpperCase() === String(r).toUpperCase()); if (x?.color) return x.color; } catch (e) {} return RANK_COL[String(r).toUpperCase()] || "#9fd8ff"; };
-const dlg = (title, content, opts = {}) => DialogV2.wait({ window: { title, icon: opts.icon || "fa-solid fa-gears" }, classes: ["vm-dialog"], position: { width: opts.width || 520 }, content, buttons: opts.buttons || [{ action: "ok", label: opts.ok || "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, btn) => btn.form }, { action: "no", label: "Annuler", icon: "fa-solid fa-xmark" }], rejectClose: false, render: (ev, d) => { try { d.bringToFront?.(); } catch (e) {} opts.render?.(ev, d); } });
+export const rankColor = r => { try { const c = globalThis.MANHWA?.config?.(); const x = c?.ranks?.find(k => String(k.key).toUpperCase() === String(r).toUpperCase() || String(k.name).toUpperCase() === String(r).toUpperCase()); if (x?.color) return x.color; } catch (e) { console.debug("vehicules-manhwa", e); } return RANK_COL[String(r).toUpperCase()] || "#9fd8ff"; };
+const dlg = (title, content, opts = {}) => DialogV2.wait({ window: { title, icon: opts.icon || "fa-solid fa-gears" }, classes: ["vm-dialog"], position: { width: opts.width || 520 }, content, buttons: opts.buttons || [{ action: "ok", label: opts.ok || "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, btn) => btn.form }, { action: "no", label: "Annuler", icon: "fa-solid fa-xmark" }], rejectClose: false, render: (ev, d) => { try { d.bringToFront?.(); } catch (e) { console.debug("vehicules-manhwa", e); } opts.render?.(ev, d); } });
 
 export class VehicleSheet extends ActorSheetV2 {
   static DEFAULT_OPTIONS = { classes: ["vm-sheet"], position: { width: 1020, height: 760 }, window: { resizable: true, icon: "fa-solid fa-sailboat" }, form: { submitOnChange: false } };
@@ -35,7 +35,7 @@ export class VehicleSheet extends ActorSheetV2 {
       posts: (s.posts || []).map(p => { const x = p.uuid ? fromUuidSync(p.uuid) : null; return { id: p.id, name: p.name, filled: !!p.uuid, actor: vis(x) ? { name: x.name, img: x.img } : null }; }),
       log: (s.log || []).slice(0, 150).map(l => ({ ...l, icon: LOG_ICONS[l.k] || "fa-feather", when: new Date(l.t).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) })),
       access: this.#access(),
-      gm: gm ? { families: Object.fromEntries(Object.entries(FAMILIES).map(([k, f]) => [k, `${f.name} (${ENVS[f.env].name.toLowerCase()})`])), envs: Object.fromEntries(Object.entries(ENVS).map(([k, e]) => [k, e.name])), sizes: Object.fromEntries(Object.entries(SIZES).map(([k, z]) => [k, z.name])), ranks: RANKS,
+      gm: gm ? { families: Object.fromEntries(Object.entries(FAMILIES).map(([k, f]) => [k, `${f.name} (${ENVS[f.env].name.toLowerCase()}${f.uni ? " · " + UNIVERSES[f.uni].toLowerCase() : ""})`])), envs: Object.fromEntries(Object.entries(ENVS).map(([k, e]) => [k, e.name])), sizes: Object.fromEntries(Object.entries(SIZES).map(([k, z]) => [k, z.name])), ranks: RANKS,
         baseRows: STAT_KEYS.map(k => ({ key: k, name: STATS[k].name, icon: STATS[k].icon, unit: STATS[k].unit, value: Number(s.base?.[k]) || 0 })), slotsOverride: s.slotsOverride || {}, sizeDefault: { ...sizeSlots(s.size, setting("sizeSlots")), ...(s.env !== "land" ? { wheels: 0 } : {}) },
         sizeDefaultTxt: SIZES[s.size]?.name || "" } : null
     };
@@ -51,7 +51,7 @@ export class VehicleSheet extends ActorSheetV2 {
     if (manage) {
       const ownerUser = game.users.get(s.owner) || game.user; const mine = game.actors.filter(x => !isVehicle(x) && x.testUserPermission(ownerUser, "OWNER") && x.hasPlayerOwner);
       const addActor = (uuid, src) => { const x = fromUuidSync(uuid); if (!x) return; for (const u of usersOwning(x)) if (u.id !== s.owner && !rows.some(r => r.id === u.id) && !cand.has(u.id)) cand.set(u.id, { id: u.id, name: u.name, color: u.color?.css ?? u.color ?? "#8ea0c8", level: "none", src: `${src} · ${x.name}` }); };
-      try { const parties = game.settings.get("manhwa-sheet", "parties")?.list || []; for (const p of parties) if (p.members.some(m => mine.some(c => c.uuid === m.uuid))) for (const m of p.members) addActor(m.uuid, `groupe ${p.name}`); } catch (e) {}
+      try { const parties = globalThis.MANHWA?.parties?.() ?? (game.settings.get("manhwa-sheet", "parties")?.list || []); for (const p of parties) if (p.members.some(m => mine.some(c => c.uuid === m.uuid))) for (const m of p.members) addActor(m.uuid, `groupe ${p.name}`); } catch (e) { console.debug("vehicules-manhwa", e); }
       const walk = l => { for (const n of l || []) { if (n.folder) walk(n.children); else if (n.uuid) addActor(n.uuid, "ami"); } };
       for (const c of mine) walk(c.system?.carnet?.friends);
       if (game.user.isGM) for (const u of players) if (!rows.some(r => r.id === u.id) && !cand.has(u.id)) cand.set(u.id, { id: u.id, name: u.name, color: u.color?.css ?? u.color ?? "#8ea0c8", level: "none", src: "joueur" });
@@ -62,7 +62,8 @@ export class VehicleSheet extends ActorSheetV2 {
   async _renderHTML() { return renderSheet(this.#vm()); }
   _replaceHTML(html, content) {
     const y = content.querySelector(".vm-body")?.scrollTop || 0; content.innerHTML = html; const b = content.querySelector(".vm-body"); if (b) b.scrollTop = y; globalThis.MANHWA?.pickers?.bind(content);
-    if (!content.dataset.vmBound) { content.dataset.vmBound = "1"; content.addEventListener("click", ev => this.#click(ev)); content.addEventListener("change", ev => this.#change(ev)); content.addEventListener("dragover", ev => ev.preventDefault()); content.addEventListener("drop", ev => this.#drop(ev)); }
+    const warn = err => { console.error(MOD, err); ui.notifications.warn(esc(err.message)); };
+    if (!content.dataset.vmBound) { content.dataset.vmBound = "1"; content.addEventListener("click", ev => this.#click(ev).catch(warn)); content.addEventListener("change", ev => this.#change(ev).catch(warn)); content.addEventListener("dragover", ev => ev.preventDefault()); content.addEventListener("drop", ev => this.#drop(ev).catch(warn)); }
   }
 
   /* ── clics ── */
@@ -156,7 +157,7 @@ export class VehicleSheet extends ActorSheetV2 {
     const form = await dlg(`Bonus · ${it.name}`, `<div class="vm-dlg"><label>Emplacement <select name="slot">${SLOT_KEYS.map(k => `<option value="${k}" ${k === slotOf(it) ? "selected" : ""}>${SLOTS[k].name}</option>`).join("")}</select></label>
       <h4>Bonus</h4><div class="vm-grid3">${BONUS_KEYS.map(k => `<label>${lab[k]}<input type="number" name="b.${k}" value="${Number(b[k]) || 0}"></label>`).join("")}</div>
       <h4>Emplacements ajoutés</h4><div class="vm-grid3">${SLOT_KEYS.map(k => `<label>${SLOTS[k].name}<input type="number" name="s.${k}" value="${Number(b.slots?.[k]) || 0}"></label>`).join("")}</div></div>`, { icon: "fa-solid fa-sliders", width: 620 });
-    if (!form) return; const nb = { slots: {} };
+    if (!form?.elements) return; const nb = { slots: {} };
     for (const k of BONUS_KEYS) { const v = Number(form.elements[`b.${k}`].value) || 0; if (v) nb[k] = v; }
     for (const k of SLOT_KEYS) { const v = Number(form.elements[`s.${k}`].value) || 0; if (v) nb.slots[k] = v; }
     if (!Object.keys(nb.slots).length) delete nb.slots;
@@ -166,10 +167,10 @@ export class VehicleSheet extends ActorSheetV2 {
 
   /* ── soute ── */
   async #deposit() {
-    const chars = myCharacters(); const list = []; for (const c of chars) for (const it of c.items) if (!it.system?.equipped) list.push({ it, c });
+    const chars = myCharacters(); const list = []; for (const c of chars) for (const it of c.items) if (!isEquipped(it)) list.push({ it, c });
     if (!list.length) return ui.notifications.info("Aucun objet non équipé sur tes personnages.");
     const form = await dlg("Déposer dans la soute", `<div class="vm-dlg"><input type="search" class="vm-q" placeholder="Rechercher…"><div class="vm-picks tall">${list.map((x, i) => `<label class="vm-pick"><input type="checkbox" name="i${i}"><img src="${esc(x.it.img)}"><span><b>${esc(x.it.name)}</b><small class="who">sur ${esc(x.c.name)}</small></span>${qtyOf(x.it) > 1 ? `<input type="number" name="q${i}" min="1" max="${qtyOf(x.it)}" value="${qtyOf(x.it)}" class="vm-qty">` : ""}</label>`).join("")}</div></div>`, { icon: "fa-solid fa-box-open", ok: "Déposer", width: 560, render: (ev, d) => { const root = d.element; const q = root.querySelector(".vm-q"); q?.addEventListener("input", () => root.querySelectorAll(".vm-pick").forEach(l => l.style.display = l.textContent.toLowerCase().includes(q.value.toLowerCase()) ? "" : "none")); } });
-    if (!form) return; const names = [];
+    if (!form?.elements) return; const names = [];
     for (let i = 0; i < list.length; i++) if (form.elements[`i${i}`]?.checked) { const q = Number(form.elements[`q${i}`]?.value) || 1; names.push(`${list[i].it.name}${q > 1 ? ` ×${q}` : ""} (${list[i].c.name})`); await moveItem(list[i].it, this.document, q); }
     if (names.length) return log(this.document, "deposit", `Déposé : ${names.join(", ")}.`);
   }
@@ -177,7 +178,7 @@ export class VehicleSheet extends ActorSheetV2 {
   async #withdraw(id) {
     const a = this.document; const it = a.items.get(id); if (!it) return; const chars = myCharacters(); if (!chars.length) return ui.notifications.warn("Tu n'as aucun personnage.");
     const form = await dlg("Reprendre", `<div class="vm-dlg"><p><b>${esc(it.name)}</b></p><label>Sur<select name="to">${chars.map(c => `<option value="${c.uuid}">${esc(c.name)}</option>`).join("")}</select></label>${qtyOf(it) > 1 ? `<label>Quantité<input type="number" name="q" min="1" max="${qtyOf(it)}" value="${qtyOf(it)}"></label>` : ""}</div>`, { icon: "fa-solid fa-hand-holding", ok: "Reprendre" });
-    if (!form) return; const dest = await fromUuid(form.elements.to.value); const q = Number(form.elements.q?.value) || 1; const name = it.name;
+    if (!form?.elements) return; const dest = await fromUuid(form.elements.to.value); const q = Number(form.elements.q?.value) || 1; const name = it.name;
     await moveItem(it, dest, q); return log(a, "withdraw", `Repris : ${name}${q > 1 ? ` ×${q}` : ""} par ${dest.name}.`);
   }
   async #dock() {

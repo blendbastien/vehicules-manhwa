@@ -1,8 +1,8 @@
 {
   "id": "vehicules-manhwa",
   "title": "Domaine - Manhwa",
-  "description": "Logement et véhicules pour Manhwa Sheet. Registre « Logement » : une page par bien (maison, appartement, logement provisoire, stockage, barque…), pièces qu'on dessine sur un plan par étage et qu'on aménage (lignes tapées ou vrais objets déposés), recherche instantanée, lieu relié à la Carte Stellaire, détenteurs personnage et/ou groupe. Véhicules ultra personnalisables, de la barque au vaisseau spatial : fiche (coque, vitesse, maniabilité, puissance de feu, soute, autonomie, confort, équipage), emplacements par zone remplis avec les pièces du Catalogue, soute partagée, postes d'équipage, journal de bord, droits d'accès.",
-  "version": "2.5.2",
+  "description": "Rangez vos objets dans un lieu ou un véhicule. Dépôt, retrait, recherche et déplacement entre les réserves. Plans, accès partagés, fiches de véhicules et journal intégrés.",
+  "version": "3.0.0",
   "authors": [
     {
       "name": "Bastien"
@@ -16,7 +16,10 @@
     "systems": [
       {
         "id": "manhwa-sheet",
-        "type": "system"
+        "type": "system",
+        "compatibility": {
+          "minimum": "1.67.0"
+        }
       }
     ],
     "recommends": [
@@ -30,17 +33,14 @@
     "scripts/main.js"
   ],
   "styles": [
-    "styles/vehicules.css"
+    "styles/vehicules.css",
+    "styles/atelier.css",
+    "styles/domaine.css"
   ],
   "languages": [
     {
       "lang": "fr",
       "name": "Français",
-      "path": "lang/fr.json"
-    },
-    {
-      "lang": "en",
-      "name": "English",
       "path": "lang/fr.json"
     }
   ],
@@ -53,5 +53,5 @@
   "socket": true,
   "url": "https://github.com/blendbastien/vehicules-manhwa",
   "manifest": "https://github.com/blendbastien/vehicules-manhwa/releases/latest/download/module.json",
-  "download": "https://github.com/blendbastien/vehicules-manhwa/releases/latest/download/vehicules-manhwa.zip"
+  "download": "https://github.com/blendbastien/vehicules-manhwa/releases/download/v3.0.0/vehicules-manhwa.zip"
 }

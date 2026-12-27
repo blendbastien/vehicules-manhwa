@@ -1,30 +1,24 @@
-# Domaine - Manhwa — `vehicules-manhwa`
+# Domaine Manhwa · 3.0.0
 
-Types d'acteur `vehicle` et `property`, Garage, Logement (registre des biens) et HUD de véhicule. API `globalThis.VEHICULES`.
+Dans **Acteurs → Domaine**, ouvrez un lieu ou un véhicule. Le personnage et le stockage sont affichés côte à côte. Sur une petite fenêtre, utilisez les onglets **Inventaire** et **Stockage**.
 
-La documentation détaillée du module est dans `DOCUMENTATION.md`.
+**[Manifeste pour Foundry VTT 13 et The Forge](https://github.com/blendbastien/vehicules-manhwa/releases/latest/download/module.json)** · [Versions et archives](https://github.com/blendbastien/vehicules-manhwa/releases)
 
-Code de la version **2.5.2** (dernière release), pour Foundry VTT v13.
+## Première utilisation
 
-## Liens avec la suite Manhwa
+1. Cliquez sur **Nouveau lieu**, donnez-lui un nom et validez. Pour un véhicule, cliquez sur **Ajouter un véhicule**. Un joueur peut mettre en service un véhicule du Catalogue. Le MJ peut aussi en créer un directement.
+2. Choisissez votre personnage et cliquez sur **Déposer**. Un objet seul est transféré immédiatement. Pour une pile, saisissez la quantité ou utilisez **Moitié** ou **Tout**.
+3. Cliquez sur **Reprendre** pour renvoyer un objet vers le personnage affiché. La double flèche à côté de l’objet permet de le déplacer directement vers une autre pièce, un autre lieu ou un véhicule.
 
-La suite compte un système (Fiche - Manhwa) et 11 modules. La Fiche est le centre : les données partagées y vivent et les modules les lisent via `globalThis.MANHWA`.
+La recherche de gauche parcourt tous les stockages accessibles. Les recherches des deux panneaux filtrent leur propre liste. **Ligne libre** sert à noter du mobilier ou des provisions qui n’ont pas de fiche d’objet.
 
-- Lieux via la Carte Stellaire, pièces via la Boutique, destinataires via `MANHWA.pickers` (Fiche).
-- Règle commune : un module ne plante jamais si un autre est absent (vérifier `game.modules.get(id)?.active` avant d'appeler son API).
+## Pour aller plus loin
 
-## À savoir
+- **Plan** donne accès aux pièces, étages et repères. Vous pouvez commencer à stocker des objets sans créer de pièce.
+- **Détails** ouvre les notes, la localisation, le loyer et les travaux. **Fiche** ouvre les caractéristiques du véhicule, son équipement et son équipage.
+- Les icônes de clé et d’historique ouvrent les **accès** et le **journal**. Un MJ connecté est nécessaire pour les créations et les modifications de droits.
+- Le système requis est [Manhwa Sheet](https://github.com/blendbastien/manhwa-sheet), version 1.67.0 ou ultérieure. Le [Catalogue](https://github.com/blendbastien/catalogue) est facultatif.
 
-`scripts/parts-data.js` est généré par `tools/parts.py`.
+La mise à jour reprend les documents de Domaine 2.x et les préférences utilisateur existantes sans conversion. L’identifiant technique reste `vehicules-manhwa`.
 
-## Livraison
-
-1. Augmenter `version` dans `module.json` (jamais deux livraisons au même numéro).
-2. Construire le zip, qui doit contenir le dossier `vehicules-manhwa/` :
-   ```bash
-   mkdir -p build/vehicules-manhwa && git archive HEAD | tar -x -C build/vehicules-manhwa
-   cd build && zip -qr vehicules-manhwa.zip vehicules-manhwa
-   ```
-3. Créer la release GitHub `vX.Y.Z` avec **exactement 2 fichiers** : `module.json` et `vehicules-manhwa.zip`. Le manifeste pointe vers `releases/latest/download/…`.
-4. The Forge : Bazaar → *Install From Manifest* avec l'URL versionnée `https://github.com/blendbastien/vehicules-manhwa/releases/download/vX.Y.Z/module.json`. Ne jamais utiliser *Update All Packages*.
-5. Redémarrer le monde de test, vérifier la version installée et tester.
+[Guide de stockage et de maintenance](DOCUMENTATION.md)

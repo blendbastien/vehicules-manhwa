@@ -34,7 +34,7 @@ export function renderHud() {
   if (!EL) { EL = document.createElement("div"); EL.id = "vm-hud"; document.body.appendChild(EL); bind(EL); place(EL); }
   EL.classList.toggle("col", !!game.settings.get(MOD, "hudCollapsed")); EL.innerHTML = html(v); EL.dataset.uuid = v.uuid;
 }
-function place(el) { let p = null; try { p = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch (e) {} const x = p?.x ?? 120, y = p?.y ?? 90; el.style.left = `${Math.max(0, Math.min(innerWidth - 120, x))}px`; el.style.top = `${Math.max(0, Math.min(innerHeight - 60, y))}px`; }
+function place(el) { let p = null; try { p = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch (e) { console.debug("vehicules-manhwa", e); } const x = p?.x ?? 120, y = p?.y ?? 90; el.style.left = `${Math.max(0, Math.min(innerWidth - 120, x))}px`; el.style.top = `${Math.max(0, Math.min(innerHeight - 60, y))}px`; }
 function bind(el) {
   el.addEventListener("click", async ev => { const a = ev.target.closest("[data-vh]"); if (!a || a.dataset.vh === "drag") return; ev.preventDefault(); const v = cur(); if (!v) return;
     const k = a.dataset.vh;
@@ -49,17 +49,17 @@ function bind(el) {
   /* déplacer en tirant l'en-tête */
   el.addEventListener("pointerdown", ev => { const h = ev.target.closest(".vh-top"); if (!h || ev.target.closest("a, img") || ev.button !== 0) return; ev.preventDefault(); const r = el.getBoundingClientRect(); const dx = ev.clientX - r.left, dy = ev.clientY - r.top; el.classList.add("drag");
     const mv = e => { el.style.left = `${Math.max(0, Math.min(innerWidth - 80, e.clientX - dx))}px`; el.style.top = `${Math.max(0, Math.min(innerHeight - 40, e.clientY - dy))}px`; };
-    const up = () => { el.classList.remove("drag"); removeEventListener("pointermove", mv); removeEventListener("pointerup", up); try { localStorage.setItem(POS_KEY, JSON.stringify({ x: parseInt(el.style.left), y: parseInt(el.style.top) })); } catch (e) {} };
+    const up = () => { el.classList.remove("drag"); removeEventListener("pointermove", mv); removeEventListener("pointerup", up); try { localStorage.setItem(POS_KEY, JSON.stringify({ x: parseInt(el.style.left), y: parseInt(el.style.top) })); } catch (e) { console.debug("vehicules-manhwa", e); } };
     addEventListener("pointermove", mv); addEventListener("pointerup", up); });
 }
 
 /* réglage « Cadre du véhicule » : la liste des véhicules est connue seulement une fois le monde chargé */
 Hooks.once("init", () => {
-  game.settings.register(MOD, "hudCollapsed", { scope: "client", config: false, type: Boolean, default: false, onChange: () => renderHud() });
+  game.settings.register(MOD, "hudCollapsed", { scope: "user", config: false, type: Boolean, default: false, onChange: () => renderHud() });
 });
 Hooks.once("ready", () => {
   const choices = { "": "— aucun —", ...Object.fromEntries(mine().map(v => [v.uuid, `${v.name}${v.system.owner === game.user.id ? " (à moi)" : ""}`])) };
-  game.settings.register(MOD, "hudVehicle", { name: "Cadre du véhicule", hint: "Affiche en permanence un petit cadre (comme celui du groupe) avec l'état de la coque et les caractéristiques essentielles de ce véhicule. Aussi depuis le Garage ou la fiche (bouton épingle).", scope: "client", config: true, type: String, choices, default: "", onChange: () => renderHud() });
+  game.settings.register(MOD, "hudVehicle", { name: "Cadre du véhicule", hint: "Affiche en permanence un petit cadre (comme celui du groupe) avec l'état de la coque et les caractéristiques essentielles de ce véhicule. Aussi depuis le Garage ou la fiche (bouton épingle).", scope: "user", config: true, type: String, choices, default: "", onChange: () => renderHud() });
   renderHud();
 });
 const touch = d => { const v = cur(); if (!v) return; const a = d?.documentName === "Item" ? d.parent : d; if (a?.uuid === v.uuid) renderHud(); };

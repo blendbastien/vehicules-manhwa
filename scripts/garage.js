@@ -1,8 +1,8 @@
 /* Véhicules Manhwa — le Garage : mes véhicules, ceux partagés avec moi, mise en service d'un véhicule acheté, création (MJ), réglages (MJ). */
 import { pinHud } from "./hud.js";
 import { rankColor } from "./sheet.js";
-import { MOD, FAMILIES, ENVS, SIZES, SLOTS, SLOT_KEYS, DEFAULT_SIZE_SLOTS, RANKS, compute, tierOf, fmtStat } from "./data.js";
-import { esc, vehicles, myCharacters, isVehicleItem, gmDo, setting, installed, partOfItem, slotOf, profileFromItem, withLock } from "./core.js";
+import { MOD, FAMILIES, UNIVERSES, ENVS, SIZES, SLOTS, SLOT_KEYS, DEFAULT_SIZE_SLOTS, RANKS, compute, tierOf, fmtStat } from "./data.js";
+import { esc, vehicles, myCharacters, isEquipped, qtyOf, isVehicleItem, gmDo, setting, installed, partOfItem, slotOf, profileFromItem, withLock } from "./core.js";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
 const fa = i => `<i class="fa-solid ${i}"></i>`;
@@ -13,7 +13,7 @@ export class Garage extends ApplicationV2 {
   view = "mine";
 
   async _renderHTML() {
-    const gm = game.user.isGM; const all = vehicles().filter(v => gm || v.testUserPermission(game.user, "LIMITED"));
+    const gm = game.user.isGM; const all = vehicles().filter(v => gm || v.testUserPermission(game.user, "OBSERVER"));
     const mine = all.filter(v => v.system.owner === game.user.id), shared = all.filter(v => v.system.owner !== game.user.id);
     const tabs = [["mine", "Mes véhicules", "fa-key", mine.length], ["shared", gm ? "Tous les autres" : "Partagés avec moi", "fa-user-group", shared.length]]; if (gm) tabs.push(["settings", "Réglages", "fa-gear", null]);
     const card = v => { const s = v.system; const C = compute(s, installed(v).map(it => ({ name: it.name, slot: slotOf(it), bonus: it.flags?.[MOD]?.bonus || partOfItem(it)?.bonus || {} })), setting("sizeSlots")); const env = ENVS[s.env] || ENVS.land; const fam = FAMILIES[s.family] || FAMILIES.autre; const nar = setting("mode") !== "numeric";
@@ -51,22 +51,24 @@ export class Garage extends ApplicationV2 {
 }
 
 /* le joueur choisit un véhicule acheté (objet sur un de ses personnages) → le MJ crée la fiche, le joueur en devient propriétaire */
-export async function putInService() {
-  const list = []; for (const c of myCharacters()) for (const it of c.items) if (isVehicleItem(it)) list.push({ it, c, p: profileFromItem(it) });
+export async function putInService({ storage = false } = {}) {
+  const list = []; for (const c of myCharacters()) for (const it of c.items) if (qtyOf(it) > 0 && !isEquipped(it) && isVehicleItem(it)) list.push({ it, c, p: profileFromItem(it) });
   if (!list.length) return ui.notifications.info("Aucun véhicule dans l'inventaire de tes personnages. Achète-le d'abord dans le Catalogue (onglet Véhicules).");
   const r = await DialogV2.wait({ window: { title: "Mettre en service", icon: "fa-solid fa-anchor" }, classes: ["vm-dialog"], position: { width: 560 },
     content: `<div class="vm-dlg"><p>Le véhicule quitte l'inventaire et devient une fiche à part entière, dont tu es propriétaire.</p><div class="vm-picks">${list.map((x, i) => `<label class="vm-pick"><input type="radio" name="pick" value="${i}" ${i ? "" : "checked"}><img src="${esc(x.it.img)}"><span><b>${esc(x.it.name)}</b><small>${fa(ENVS[x.p.env].icon)} ${esc(FAMILIES[x.p.family].name)} · ${esc(SIZES[x.p.size].name)} · rang ${esc(x.p.rank)}</small><small class="who">sur ${esc(x.c.name)}</small></span></label>`).join("")}</div></div>`,
     buttons: [{ action: "ok", label: "Mettre en service", icon: "fa-solid fa-anchor", default: true, callback: (e, b) => b.form.elements.pick.value }, { action: "no", label: "Annuler" }], rejectClose: false });
   if (r === null || r === "no" || r === undefined) return; const x = list[Number(r)]; if (!x) return;
-  const uuid = await gmDo("create", { itemUuid: x.it.uuid }); if (uuid) { const a = await fromUuid(uuid); a?.sheet.render(true); foundry.applications.instances.get("vm-garage")?.render(); }
+  const uuid = await gmDo("create", { itemUuid: x.it.uuid }); if (uuid && storage) return globalThis.VEHICULES.logement(uuid);
+  if (uuid) { const a = await fromUuid(uuid); a?.sheet.render(true); foundry.applications.instances.get("vm-garage")?.render(); }
 }
-export async function newVehicle() {
+export async function newVehicle({ storage = false } = {}) {
   if (!game.user.isGM) return;
-  const groups = {}; for (const [k, f] of Object.entries(FAMILIES)) (groups[f.env] = groups[f.env] || []).push([k, f]);
+  const groups = {}; for (const [k, f] of Object.entries(FAMILIES)) { const g = `${UNIVERSES[f.uni || ""]} · ${ENVS[f.env].name}`; (groups[g] = groups[g] || []).push([k, f]); }
   const r = await DialogV2.wait({ window: { title: "Nouveau véhicule", icon: "fa-solid fa-plus" }, classes: ["vm-dialog"], position: { width: 480 },
-    content: `<div class="vm-dlg vm-grid3"><label style="grid-column:1/-1">Nom<input name="name" placeholder="ex. La Mouette"></label><label style="grid-column:1/3">Modèle<select name="family">${Object.entries(groups).map(([e, l]) => `<optgroup label="${ENVS[e].name}">${l.map(([k, f]) => `<option value="${k}">${f.name}</option>`).join("")}</optgroup>`).join("")}</select></label><label>Rang<select name="rank"><option value="">auto</option>${RANKS.map(x => `<option>${x}</option>`).join("")}</select></label>
+    content: `<div class="vm-dlg vm-grid3"><label style="grid-column:1/-1">Nom<input name="name" placeholder="ex. La Mouette"></label><label style="grid-column:1/3">Modèle<select name="family">${Object.entries(groups).map(([e, l]) => `<optgroup label="${e}">${l.map(([k, f]) => `<option value="${k}">${f.name}</option>`).join("")}</optgroup>`).join("")}</select></label><label>Rang<select name="rank"><option value="">auto</option>${RANKS.map(x => `<option>${x}</option>`).join("")}</select></label>
       <label style="grid-column:1/-1">Propriétaire${globalThis.MANHWA?.pickers ? globalThis.MANHWA.pickers.field({ mode: "user", name: "owner", multi: false, placeholder: "Pseudo du joueur ou nom de son personnage…" }) : `<select name="owner"><option value="">— aucun —</option>${game.users.filter(u => !u.isGM).map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select>`}</label></div>`,
     render: (ev, dlg) => globalThis.MANHWA?.pickers?.bind(dlg.element ?? dlg),
     buttons: [{ action: "ok", label: "Créer", icon: "fa-solid fa-check", default: true, callback: (e, b) => { const f = b.form.elements; return { name: f.name.value.trim(), family: f.family.value, rank: f.rank.value, owner: b.form.querySelector('[name="owner"]')?.value || "" }; } }, { action: "no", label: "Annuler" }], rejectClose: false });
-  if (!r || r === "no") return; const uuid = await gmDo("create", r); if (uuid) (await fromUuid(uuid))?.sheet.render(true); foundry.applications.instances.get("vm-garage")?.render();
+  if (!r || r === "no") return; const uuid = await gmDo("create", r); if (uuid && storage) return globalThis.VEHICULES.logement(uuid);
+  if (uuid) (await fromUuid(uuid))?.sheet.render(true); foundry.applications.instances.get("vm-garage")?.render();
 }
