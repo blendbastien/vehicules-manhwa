@@ -123,7 +123,7 @@ function header(store) {
     <div class="dm-identity"><strong title="${esc(store.name)}">${esc(store.name)}</strong>
     <span title="${esc(caption)}">${icon(storeIcon(store))} ${esc(caption)}</span></div>
     <div class="dm-tools">${action("plan", "fa-map", "Plan")}
-      ${v ? action("sheet", "fa-sailboat", "Fiche") : action("info", "fa-gear", "Détails")}
+      ${v ? action("sheet", "fa-sailboat", "Fiche") : ""}
       ${tool("log", "fa-clock-rotate-left", "Journal")}
       ${canEdit(store) ? tool("access", "fa-key", "Accès") : ""}</div></header>`;
 }

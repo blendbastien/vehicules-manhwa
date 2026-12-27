@@ -37,12 +37,21 @@ export class Domaine extends ApplicationV2 {
     position: { width: 1160, height: 720 }
   };
 
-  static open(sel) {
+  static open(sel, atelier = null) {
     const app = instance() || new Domaine({
       position: { width: Math.min(1160, innerWidth - 24), height: Math.min(720, innerHeight - 36) }
     });
-    if (sel) app.#select(sel.uuid || sel);
-    app.render({ force: true });
+    app.#leavePlan();
+    const uuid = sel?.uuid || sel;
+    if (uuid && (!atelier || uuid !== app.sel)) {
+      app.#select(uuid);
+      app.#dirty = true;
+    }
+    if (atelier) {
+      app.atelier = atelier;
+      atelier.host = app;
+    }
+    app.render({ force: !app.rendered });
     if (app.rendered) app.bringToFront?.();
     return app;
   }
@@ -57,6 +66,24 @@ export class Domaine extends ApplicationV2 {
   filters = { inventory: "", store: "", nav: "" };
   limit = { inventory: PAGE, store: PAGE, nav: PAGE };
   #pending = false;
+  #dirty = true;
+  atelier = null;
+
+  #leavePlan() {
+    this.atelier?.dispose();
+    this.atelier = null;
+  }
+
+  showStorage(room) {
+    this.#leavePlan();
+    clearTimeout(this.#timer);
+    if (room) {
+      this.#select(this.sel, room);
+      this.#dirty = true;
+    }
+    return this.render();
+  }
+
   #timer;
   #paint;
   #statusTimer;
@@ -75,6 +102,15 @@ export class Domaine extends ApplicationV2 {
   }
 
   async _renderHTML() {
+    if (this.atelier?.doc) return { plan: this.atelier, html: this.atelier.html() };
+    if (this.atelier) {
+      this.#leavePlan();
+      this.#dirty = true;
+    }
+    // Retour immédiat si le contenu et les droits n’ont pas changé.
+    if (!this.#dirty && this.element?.querySelector(".vm-atelier") &&
+        this.element.querySelector(".dm-root")?.dataset.sel === this.sel &&
+        readable(this.store)) return { html: null };
     this.stores = game.actors.filter(a => isStore(a) && readable(a))
       .sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
     if (!this.store) {
@@ -90,10 +126,47 @@ export class Domaine extends ApplicationV2 {
       this.canMove = rooms(a).length || this.stores.some(t => a !== t && canEdit(t));
       this.rows = { inventory: entries(this.character), store: entries(a) };
     }
-    return renderStorage(this);
+    return { html: renderStorage(this) };
   }
 
-  _replaceHTML(html, content) {
+  _replaceHTML({ plan, html }, content) {
+    if ((plan || null) !== this.atelier) return;
+    let storage = content.querySelector(".dm-storage");
+    if (!storage) {
+      storage = document.createElement("div");
+      storage.className = "dm-storage";
+      content.append(storage);
+      // Le bouton de retour de Manhwa Sheet conserve le chemin vers le menu.
+      this.element.addEventListener("click", event => {
+        if (this.atelier && event.target.closest('[data-fs="back"]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.showStorage();
+        }
+      }, true);
+    }
+    let area = content.querySelector(".vm-atelier");
+    if (plan) {
+      if (!area || area !== plan.area) {
+        area?.remove();
+        area = document.createElement("div");
+        area.className = "vm-atelier vm-sheet vm-logement";
+        content.append(area);
+        plan.area = area;
+      }
+      storage.hidden = true;
+      plan._replaceHTML(html, area);
+      return;
+    }
+    const returning = area?.contains(document.activeElement);
+    area?.remove();
+    storage.hidden = false;
+    if (html !== null) this.#replaceStorage(html, storage);
+    if (returning) storage.querySelector('[data-do="plan"]')?.focus({ preventScroll: true });
+    this.#dirty = false;
+  }
+
+  #replaceStorage(html, content) {
     const old = content.querySelector(".dm-root")?.dataset;
     const active = content.contains(document.activeElement) ? document.activeElement : null;
     const focus = active?.dataset.filter, caret = active?.selectionStart;
@@ -227,7 +300,7 @@ export class Domaine extends ApplicationV2 {
     const it = row && this.#item(row);
     if (act === "inspect") return it?.sheet?.render(true);
     if (act === "sheet") return a.sheet.render(true);
-    if (["plan", "info", "access", "log"].includes(act)) {
+    if (["plan", "access", "log"].includes(act)) {
       return Atelier.open(a.uuid, act, { room: this.room });
     }
     if (!canEdit(a) || e.detail > 1) return;
@@ -291,10 +364,14 @@ export class Domaine extends ApplicationV2 {
     }
   }
 
-  refresh() {
+  refresh(uuid) {
+    this.#dirty = true;
+    if (this.atelier && uuid !== this.sel) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
-      if (instance() === this && !this.#pending) this.render();
+      if (instance() !== this || this.#pending) return;
+      if (this.atelier?.doc) this.atelier.refresh();
+      else this.render();
     }, 60);
   }
 
@@ -302,6 +379,7 @@ export class Domaine extends ApplicationV2 {
     clearTimeout(this.#timer);
     clearTimeout(this.#statusTimer);
     cancelAnimationFrame(this.#paint);
+    this.#leavePlan();
     super._onClose(options);
   }
 }
@@ -314,6 +392,6 @@ for (const hook of ["createActor", "deleteActor", "updateActor", "createItem", "
     const item = doc.documentName === "Item", a = item ? doc.parent : doc;
     if (!a) return;
     if (a.uuid === app.char || a.uuid === app.sel || (isStore(a) && (!item || app.filters.nav)) ||
-        (!item && (canEdit(a) || current(app.chars, a.uuid)))) app.refresh();
+        (!item && (canEdit(a) || current(app.chars, a.uuid)))) app.refresh(a.uuid);
   });
 }

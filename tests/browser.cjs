@@ -132,7 +132,8 @@ async function scenarios(browser) {
   await boot("?user=viewer");
   assert.equal(await count('[data-do="take"], [data-do="give"], [data-do="edit"], [data-do="move"]'), 0);
   assert.equal(await count('[data-side="inventory"]'), 0);
-  await act("info");
+  await act("plan");
+  await click('.lg-tabs [data-v="info"]');
   assert.equal(await count('.lg-tabs [data-v="acc"]'), 0);
   await click('.lg-bar [data-act="storage"]');
   await read(() => fixture.house.update({ "ownership.viewer": 0 }).catch(() => {}));

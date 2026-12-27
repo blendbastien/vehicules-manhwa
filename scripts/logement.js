@@ -3,7 +3,7 @@
 import { MOD, ENVS } from "./data.js";
 import { esc, withLock, actorLock, gmDo, onGm, myCharacters, isVehicle, moveItem, qtyOf, usersOwning, log, isEquipped, slotOf } from "./core.js";
 
-const { ApplicationV2, DialogV2 } = foundry.applications.api;
+const { DialogV2 } = foundry.applications.api;
 export const PTYPE = `${MOD}.property`;
 export const isProperty = a => a?.type === PTYPE;
 const fa = i => `<i class="fa-solid ${i}"></i>`;
@@ -47,10 +47,10 @@ export const RFONTS = [["", "Police du module"], ["Rajdhani", "Rajdhani"], ["Orb
 export const RPATS = [["", "Aucun"], ["parquet", "Parquet"], ["carrelage", "Carrelage"], ["pierre", "Pierre"], ["metal", "Métal"], ["herbe", "Herbe"], ["eau", "Eau"], ["tapis", "Tapis"], ["grille", "Grille"], ["hachures", "Hachures"]];
 export const RBORD = [["solid", "Plein"], ["dashed", "Tirets"], ["dotted", "Pointillés"], ["double", "Double"], ["none", "Aucun"]];
 const kindStyles = () => { try { return game.settings.get(MOD, "roomStyles") || {}; } catch (e) { return {}; } };
-export function roomLook(r) { const K = ROOMK[r.kind] || ROOMK.autre; const kd = kindStyles()[r.kind] || {}; const st = { ...(kd.style || {}), ...(r.style || {}) }; const lb = { ...(kd.label || {}), ...(r.label || {}) }; const col = st.border || K.c; return { K, st, lb, col, fill: st.fill || col }; }
-function roomCss(r) { const { st, col, fill } = roomLook(r); let v = `--rc:${col};--rf:${fill};--rfo:${st.fillOp != null ? Math.round(st.fillOp) : 14}%;--rbw:${st.bw != null ? st.bw : 2}px;--rbs:${st.bs || "solid"};`; if (st.neon) v += `--rneon:${st.neon}px;--rnc:${st.neonC || col};`; return v; }
-function roomCls(r) { const { st } = roomLook(r); return ` st${st.neon ? " neon" : ""}${st.pulse ? " pulse" : ""}${st.pat ? ` pat-${st.pat}` : ""}`; }
-function labelCss(r) { const { lb } = roomLook(r); let v = ""; if (lb.x != null && lb.y != null) v += `left:${(lb.x * 100).toFixed(2)}%;top:${(lb.y * 100).toFixed(2)}%;right:auto;transform:translate(-50%,-50%);max-width:none;`; if (lb.font) v += `font-family:'${lb.font}';`; if (lb.size) v += `font-size:${lb.size}px;`; if (lb.color) v += `color:${lb.color};`; if (lb.bold) v += "font-weight:700;"; if (lb.italic) v += "font-style:italic;"; if (lb.outline) v += `text-shadow:0 0 3px ${lb.outline},0 0 2px ${lb.outline},0 0 1px ${lb.outline};`; if (lb.upper) v += "text-transform:uppercase;letter-spacing:.06em;"; if (lb.glow) v += `filter:drop-shadow(0 0 ${lb.glow}px ${lb.color || "currentColor"});`; return v; }
+export function roomLook(r, styles = kindStyles()) { const K = ROOMK[r.kind] || ROOMK.autre; const kd = styles[r.kind] || {}; const st = { ...(kd.style || {}), ...(r.style || {}) }; const lb = { ...(kd.label || {}), ...(r.label || {}) }; const col = st.border || K.c; return { K, st, lb, col, fill: st.fill || col }; }
+function roomCss({ st, col, fill }) { let v = `--rc:${col};--rf:${fill};--rfo:${st.fillOp != null ? Math.round(st.fillOp) : 14}%;--rbw:${st.bw != null ? st.bw : 2}px;--rbs:${st.bs || "solid"};`; if (st.neon) v += `--rneon:${st.neon}px;--rnc:${st.neonC || col};`; return v; }
+function roomCls({ st }) { return ` st${st.neon ? " neon" : ""}${st.pulse ? " pulse" : ""}${st.pat ? ` pat-${st.pat}` : ""}`; }
+function labelCss({ lb }) { let v = ""; if (lb.x != null && lb.y != null) v += `left:${(lb.x * 100).toFixed(2)}%;top:${(lb.y * 100).toFixed(2)}%;right:auto;transform:translate(-50%,-50%);max-width:none;`; if (lb.font) v += `font-family:'${lb.font}';`; if (lb.size) v += `font-size:${lb.size}px;`; if (lb.color) v += `color:${lb.color};`; if (lb.bold) v += "font-weight:700;"; if (lb.italic) v += "font-style:italic;"; if (lb.outline) v += `text-shadow:0 0 3px ${lb.outline},0 0 2px ${lb.outline},0 0 1px ${lb.outline};`; if (lb.upper) v += "text-transform:uppercase;letter-spacing:.06em;"; if (lb.glow) v += `filter:drop-shadow(0 0 ${lb.glow}px ${lb.color || "currentColor"});`; return v; }
 export const SHAPES = { rect: ["Rectangle", "fa-square"], round: ["Arrondi", "fa-square-full"], ellipse: ["Ellipse", "fa-circle"], poly: ["Forme libre", "fa-draw-polygon"] };
 export const TEMPLATES = {
   vide: { n: "Sans pièces", make: () => ({ floors: F0(), rooms: [] }) },
@@ -243,12 +243,12 @@ export async function newProperty(pre = {}) {
   if (uuid) globalThis.VEHICULES?.logement(uuid);
   return uuid;
 }
-async function askRoom(cur = {}) {
-  const r = await DialogV2.wait({ window: { title: cur.id ? "Pièce" : "Nouvelle pièce", icon: "fa-solid fa-vector-square" }, classes: ["vm-dialog"], position: { width: 420 },
-    content: `<div class="vm-dlg vm-grid3"><label style="grid-column:1/-1">Nom<input name="name" value="${esc(cur.name || "")}" placeholder="ex. Chambre, Cellier, Pont avant…" autofocus></label><label style="grid-column:1/-1">Genre<select name="kind">${Object.entries(ROOMK).map(([k, x]) => `<option value="${k}" ${k === (cur.kind || "autre") ? "selected" : ""}>${x.n}</option>`).join("")}</select></label></div>`,
-    render: (ev, dlg) => { const root = dlg.element ?? dlg; const n = root.querySelector('[name="name"]'), k = root.querySelector('[name="kind"]'); k.addEventListener("change", () => { if (!n.value.trim() || n.dataset.auto) { n.value = ROOMK[k.value].n; n.dataset.auto = "1"; } }); },
+async function askRoom(vehicle) {
+  const r = await DialogV2.wait({ window: { title: vehicle ? "Nouvelle zone" : "Nouvelle pièce", icon: "fa-solid fa-vector-square" }, classes: ["vm-dialog"], position: { width: 420 },
+    content: `<div class="vm-dlg vm-grid3"><label style="grid-column:1/-1">Nom<input name="name" value="" placeholder="ex. Chambre, Cellier, Pont avant…" autofocus></label><label style="grid-column:1/-1">Genre<select name="kind">${Object.entries(ROOMK).map(([k, x]) => `<option value="${k}" ${k === "autre" ? "selected" : ""}>${x.n}</option>`).join("")}</select></label></div>`,
+    render: (ev, dlg) => { const root = dlg.element ?? dlg; const n = root.querySelector('[name="name"]'), k = root.querySelector('[name="kind"]'); n.addEventListener("input", () => delete n.dataset.auto); k.addEventListener("change", () => { if (!n.value.trim() || n.dataset.auto) { n.value = ROOMK[k.value].n; n.dataset.auto = "1"; } }); },
     buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (e, b) => ({ name: b.form.elements.name.value.trim(), kind: b.form.elements.kind.value }) }, { action: "no", label: "Annuler" }], rejectClose: false });
-  if (!r || r === "no") return null; if (!r.name) r.name = ROOMK[r.kind]?.n || "Pièce"; return r;
+  if (!r || r === "no") return null; if (!r.name) r.name = ROOMK[r.kind]?.n || (vehicle ? "Zone" : "Pièce"); return r;
 }
 async function askText(title, label, value = "") {
   const r = await DialogV2.prompt({ window: { title }, classes: ["vm-dialog"], content: `<div class="vm-dlg"><label>${esc(label)}<input name="v" value="${esc(value)}" autofocus></label></div>`, ok: { label: "Valider", callback: (e, b) => b.form.elements.v.value.trim() }, rejectClose: false });
@@ -345,12 +345,12 @@ function reportError(error) {
   ui.notifications.error(esc(error?.message || "Action impossible. Vérifie tes droits sur ce lieu."));
 }
 
-export class Atelier extends ApplicationV2 {
-  static DEFAULT_OPTIONS = {
-    id: "vm-atelier", classes: ["vm-sheet", "vm-logement", "vm-atelier", "ms-fsable", "ms-fs-band"],
-    window: { title: "Domaine · Aménagement", icon: "fa-solid fa-compass-drafting", resizable: true },
-    position: { width: 1160, height: 750 }
-  };
+// Contrôleur du plan dans la fenêtre Domaine. Aucune fenêtre intermédiaire.
+export class Atelier {
+  get element() { return this.area; }
+  get rendered() { return this.host?.rendered && this.host.atelier === this; }
+  render() { if (this.rendered) return this.host.render(); }
+  close() { if (this.rendered) return this.host.showStorage(); }
 
   static open(uuid, view = "plan", target = {}) {
     const a = actorOf(uuid);
@@ -365,32 +365,17 @@ export class Atelier extends ApplicationV2 {
       sheet.render(true);
       return sheet;
     }
-    const app = foundry.applications.instances.get("vm-atelier") || new Atelier({
-      position: { width: Math.min(1160, window.innerWidth - 24), height: Math.min(750, window.innerHeight - 36) }
-    });
-    if (app.sel !== a.uuid) {
-      app.hl = null;
-      app.multi.clear();
-      app.rseen.clear();
-      app.rfold.clear();
-      app.ropt.clear();
-      app._center = null;
-    }
+    const app = new Atelier();
     app.sel = a.uuid;
     app.#changeView(tab);
-    if (tab === "plan" && target?.room) {
-      if (target.room === "_g") app.ffold.delete(`${a.id}:_g`);
-      else app.#focusRoom(a, target.room, { flash: false });
-      app.flash = { ...target };
-    }
-    app.render({ force: true });
-    if (app.rendered) app.bringToFront?.();
+    if (tab === "plan" && target?.room) app.#focusRoom(a, target.room);
+    globalThis.VEHICULES.Domaine.open(a, app);
     return app;
   }
 
   sel = null; floor = {}; draw = false; flash = null; busy = false; pend = false;
-  view = "plan"; ffold = new Set(); rfold = new Set(); ropt = new Set(); vpKeep = {};
-  multi = new Set(); clip = null; styleClip = null; hist = {}; redo = {}; rseen = new Set();
+  view = "plan"; editing = false; wide = false; vpKeep = {}; manualZoom = new Set();
+  multi = new Set(); clip = null; styleClip = null; hist = {}; redo = {};
   pickSize = null; inspMin = true; zoom = {}; hl = null;
 
   get doc() {
@@ -399,13 +384,17 @@ export class Atelier extends ApplicationV2 {
   }
 
   #changeView(view) {
+    if (this.view !== view) {
+      this.editing = this.wide = false;
+      this.multi.clear();
+    }
     this.view = view;
     this.draw = this.hand = this.shellEd = this.sizing = false;
     this.pickSize = this.flash = this.pp = null;
     this.#ppKeys(false);
   }
 
-  async _renderHTML() {
+  html() {
     const a = this.doc;
     if (!a) return `<div class="vm-empty big">Ce lieu n’est plus accessible.</div>`;
     return `<div class="vm-wrap lg-wrap lg5">${this.#page(a)}</div>`;
@@ -417,8 +406,8 @@ export class Atelier extends ApplicationV2 {
     if (!tabs.includes(this.view)) this.view = "plan";
     const view = this.view;
     const labels = {
-      plan: ["fa-map", vehicle ? "Plan et zones" : "Plan et pièces"],
-      info: ["fa-feather", "Infos et notes"], up: ["fa-screwdriver-wrench", "Travaux"],
+      plan: ["fa-map", "Plan"],
+      info: ["fa-feather", "Notes"], up: ["fa-screwdriver-wrench", "Travaux"],
       log: ["fa-scroll", "Journal"], acc: ["fa-key", "Accès"]
     };
     const icon = vehicle ? (ENVS[a.system.env] || ENVS.land).icon : (KINDS[a.system.kind] || KINDS.misc).i;
@@ -434,22 +423,38 @@ export class Atelier extends ApplicationV2 {
     ).join("")}${vehicle ? `<button type="button" data-act="veh">${fa("fa-up-right-from-square")} Fiche du véhicule</button>` : ""}</nav>`;
     let body;
     if (view === "plan") {
+      if (!ed && this.editing) {
+        this.editing = false;
+        this.multi.clear();
+        this.#changeView("plan");
+      }
       const items = itemsByRoom(a);
-      body = `<div class="lg-stage">${this.#plan(a, ed, items)}</div><aside class="lg-list">${this.#list(a, ed, items)}</aside>`;
+      const editing = this.editing && ed;
+      const floor = this.#curFloor(a);
+      const rooms = (a.system.rooms || []).filter(r => (r.floor || "f0") === floor)
+        .sort((x, y) => (x.y - y.y) || (x.x - y.x));
+      if (this.hl !== "_g" && !rooms.some(r => r.id === this.hl)) this.hl = null;
+      const styles = kindStyles();
+      const looks = new Map(rooms.map(r => [r.id, roomLook(r, styles)]));
+      body = `<div class="lg-stage">${this.#plan(a, editing, items, rooms, looks)}</div>
+        <aside class="lg-list" aria-label="${vehicle ? "Zones" : "Pièces"}">${this.#list(a, editing, items, rooms, looks)}</aside>`;
     } else {
       body = `<div class="lg-view">${view === "info" ? this.#info(a, ed) : view === "up" ? this.#ups(a, ed) : view === "acc" ? this.#acc(a) : this.#log(a)}</div>`;
     }
-    return `<div class="lg-page" data-uuid="${esc(a.uuid)}">${header}${nav}<div class="lg-body v-${view}">${body}</div></div>`;
+    return `<div class="lg-page" data-uuid="${esc(a.uuid)}">${header}${nav}<div class="lg-body v-${view}${this.wide ? " wide" : ""}${this.editing ? " editing" : ""}">${body}</div></div>`;
   }
   #info(a, ed) {
     const s = a.system, ro = ed ? "" : " readonly disabled", P = s.place || {}, api = csmApi(), st = STATUS[s.status] || STATUS.owned;
-    return `<div class="lg-vcard"><h3>${fa("fa-feather")} Infos et notes</h3><div class="lg-igrid">
+    return `<div class="lg-vcard"><h3>${fa("fa-feather")} Notes</h3>
+      <textarea class="lg-notes" aria-label="Notes du lieu" data-f="system.notes" data-focus="notes"
+        placeholder="${ed ? "Histoire du lieu, voisins, projets…" : "Aucune note."}"${ro}>${esc(s.notes)}</textarea>
+      <details class="lg-property"><summary>Propriété et localisation</summary><div class="lg-igrid">
       <label>Type<select data-f="system.kind"${ro}>${Object.entries(KINDS).map(([x, v]) => `<option value="${x}" ${x === s.kind ? "selected" : ""}>${v.n}</option>`).join("")}</select></label>
       <label>Statut<select data-f="system.status" class="lg-st" style="--sc:${st.c}"${ro}>${Object.entries(STATUS).map(([x, v]) => `<option value="${x}" ${x === s.status ? "selected" : ""}>${v.n}</option>`).join("")}</select></label>
       ${[["price", "Prix d'achat", "fa-coins", "#ffc63d"], ["rent", "Loyer", "fa-repeat", "#38d6ff"], ["due", "Échéance", "fa-hourglass-half", "#ff8a3d"]].map(([f, n, i, c]) => `<label class="lg-mt${s[f] ? " set" : ""}" style="--mc:${c}"><span>${fa(i)} ${n}${f !== "due" && fmtShort(s[f]) ? `<em>${fmtShort(s[f])}</em>` : ""}</span><input data-f="system.${f}" value="${esc(s[f])}" placeholder="—"${ro}></label>`).join("")}</div>
       <div class="lg-irow"><b>${fa("fa-key")} Détenteurs</b>${(s.holders || []).map(h => `<span class="lg-hchip">${fa(h.k === "party" ? "fa-users" : "fa-user")} ${esc(holderLabel(h))}</span>`).join("") || `<span class="lg-hchip dim">sans détenteur</span>`}${ed ? `<a class="lg-pb" style="--pc:#ffc63d" data-act="holders">${fa("fa-user-pen")} Changer</a>` : ""}</div>
       <div class="lg-irow"><b>${fa("fa-location-dot")} Lieu</b><span class="lg-ipl">${esc(P.label || "non précisé")}${P.full && P.full !== P.label ? `<small>${esc(P.full)}</small>` : ""}</span>${ed ? `<a class="lg-pb" style="--pc:#ff6b7d" data-act="place">${fa("fa-location-pin")} Choisir</a>` : ""}${api && P.gal ? `<a class="lg-pb" style="--pc:#38d6ff" data-act="where">${fa("fa-map-location-dot")} Où est-ce ?</a>` : ""}</div>
-      <h4>${fa("fa-pen-nib")} Notes</h4><textarea class="lg-notes" data-f="system.notes" data-focus="notes" placeholder="${ed ? "Écris ici comme dans un document : histoire du lieu, voisins, travaux prévus…" : "Aucune note."}"${ro}>${esc(s.notes)}</textarea></div>`;
+      </details></div>`;
   }
   #ups(a, ed) { const s = a.system, ro = ed ? "" : " readonly disabled";
     return `<div class="lg-vcard"><h3>${fa("fa-screwdriver-wrench")} Améliorations et travaux</h3><div class="lg-ups">${(s.upgrades || []).map(u => `<div class="lg-up${u.done ? " done" : ""}" data-up="${u.id}"><input type="checkbox" data-uf="done" ${u.done ? "checked" : ""}${ro}><input class="lg-lt" data-uf="t" value="${esc(u.t)}"${ro}>${ed ? `<a class="lg-x" data-act="udel" data-up="${u.id}">${fa("fa-xmark")}</a>` : ""}</div>`).join("") || (ed ? "" : `<small class="lg-none">Rien de prévu.</small>`)}${ed ? `<input class="lg-add" data-addup="1" data-focus="addup" placeholder="+ Travaux, amélioration prévue… (Entrée)">` : ""}</div></div>`; }
@@ -460,27 +465,66 @@ export class Atelier extends ApplicationV2 {
       <table class="vm-table">${users.map(u => { const lv = a.ownership[u.id] ?? a.ownership.default ?? 0; return `<tr><th>${esc(u.name)}</th><td><select data-acc="${u.id}"${canMgr && u.id !== s.owner ? "" : " disabled"}><option value="none" ${lv < 2 ? "selected" : ""}>Aucun accès</option><option value="view" ${lv === 2 ? "selected" : ""}>Peut voir</option><option value="edit" ${lv >= 3 ? "selected" : ""}>Peut modifier</option></select></td></tr>`; }).join("")}</table>
       <p class="vm-hint">Les joueurs des personnages et des groupes détenteurs reçoivent automatiquement « peut modifier ».</p>${canMgr ? `<a class="lg-b sm" style="--bc:#ff5d6c" data-act="delprop">${fa("fa-trash")} Retirer ce bien du registre</a>` : ""}</div></div>`; }
   #curFloor(a) { const floors = a.system.floors?.length ? a.system.floors : F0(); return floors.some(f => f.id === this.floor[a.id]) ? this.floor[a.id] : floors[0].id; }
-  /* ── colonne de droite : étages (catégories) → pièces → contenu ── */
-  #list(a, ed, grouped) {
-    const s = a.system, V = isVehicle(a), floors = s.floors?.length ? s.floors : F0(), fid = this.#curFloor(a); const W = V ? "zone" : "pièce";
-    const cats = floors.map(f => { const key = `${a.id}:${f.id}`, cur = f.id === fid, open = !this.ffold.has(key); const D = dimOf(f);
-      const rooms = (s.rooms || []).filter(r => (r.floor || "f0") === f.id).sort((x, y) => (x.y - y.y) || (x.x - y.x));
-      return `<section class="lg-fcat${cur ? " cur" : ""}${open ? "" : " fold"}" data-floor="${f.id}"><header><a class="lg-ftw" data-act="ffold" data-floor="${f.id}">${fa(open ? "fa-chevron-down" : "fa-chevron-right")}</a>
-        <a class="lg-fn" data-act="floor" data-floor="${f.id}" data-tooltip="Afficher sur le plan">${fa("fa-layer-group")}<span>${esc(f.name)}</span><small>${D.cols}×${D.rows}</small><em>${rooms.length}</em></a>${ed ? `<a class="lg-x" data-act="renfloor" data-floor="${f.id}" data-tooltip="Renommer">${fa("fa-pen")}</a>` : ""}</header>
-        <div class="lg-fbody">${rooms.map(r => this.#room(a, r, ed, grouped.get(r.id))).join("") || `<small class="lg-none">Aucune ${W}${ed ? " : dessine-la sur le plan ou « + »" : ""}.</small>`}</div></section>`; }).join("");
-    const gopen = !this.ffold.has(`${a.id}:_g`); const gn = (s.general || []).length + grouped.get("_g").length;
-    const gen = `<section class="lg-fcat gen${gopen ? "" : " fold"}"><header><a class="lg-ftw" data-act="ffold" data-floor="_g">${fa(gopen ? "fa-chevron-down" : "fa-chevron-right")}</a><a class="lg-fn" data-act="ffold" data-floor="_g">${fa(V ? "fa-boxes-stacked" : "fa-box-open")}<span>${V ? "Soute (hors zone)" : "Hors pièce"}</span><em>${gn || ""}</em></a></header>
-      <div class="lg-fbody"><div class="lg-room gen" data-room="_g" style="--rc:#ffc63d">${this.#lines(a, "_g", s.general || [], ed, grouped.get("_g"))}</div></div></section>`;
-    return `<div class="lg-lh"><b>${fa("fa-vector-square")} ${V ? "Niveaux et zones" : "Étages et pièces"}</b>${ed ? `<a class="lg-lb" style="--bc:#3ddc84" data-act="addroom" data-tooltip="Ajouter une ${W} à l'étage affiché">${fa("fa-plus")} ${W}</a><a class="lg-lb" style="--bc:#7fdcff" data-act="addfloor" data-tooltip="Ajouter un ${V ? "niveau" : "étage"}">${fa("fa-layer-group")}${fa("fa-plus")}</a>` : ""}</div>${cats}${gen}`;
+  // Seul le contenu de la pièce choisie est construit.
+  #list(a, editing, grouped, rooms, looks) {
+    const vehicle = isVehicle(a);
+    const noun = vehicle ? "zone" : "pièce";
+    const empty = !rooms.length && !this.draw && !this.sizing && !this.shellEd;
+    const general = { id: "_g", name: vehicle ? "Soute" : "Général", lines: a.system.general || [] };
+    const selected = this.hl === "_g" ? general : rooms.find(r => r.id === this.hl);
+    const row = r => {
+      const current = r.id === selected?.id;
+      const outside = r.id === "_g";
+      const color = outside ? "#a4b8d3" : looks.get(r.id).col;
+      const icon = outside ? "fa-boxes-stacked" : (ROOMK[r.kind] || ROOMK.autre).i;
+      const count = grouped.get(r.id).length + (r.lines || []).length;
+      return `<div class="lg-room${current ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}${outside ? " general" : ""}"
+        data-room="${r.id}" style="--rc:${color}">
+        <button type="button" class="lg-pick" data-act="jump" data-room="${r.id}" aria-expanded="${current}">
+          ${fa(icon)}<span>${esc(r.name)}</span><small>${count || "Vide"}</small>${fa(current ? "fa-chevron-down" : "fa-chevron-right")}
+        </button>
+        ${current ? this.#selection(a, r, editing, grouped.get(r.id)) : ""}
+      </div>`;
+    };
+    return `<header class="lg-section"><b>${vehicle ? "Zones" : "Pièces"} <small>${rooms.length}</small></b>
+        ${a.isOwner && !empty ? `<button type="button" data-act="addroom" aria-label="Ajouter une ${noun}">${fa("fa-plus")} Ajouter</button>` : ""}
+      </header>
+      ${rooms.map(row).join("")}${row(general)}`;
   }
-  #room(a, r, ed, items) {
-    if (!this.rseen.has(r.id)) { this.rseen.add(r.id); if (this.hl !== r.id) this.rfold.add(r.id); }
-    const K = ROOMK[r.kind] || ROOMK.autre; const LK = roomLook(r); const ro = ed ? "" : " readonly disabled"; const floors = a.system.floors || []; const n = (r.lines || []).length + items.length; const closed = this.rfold.has(r.id), opt = ed && this.ropt.has(r.id);
-    return `<div class="lg-room${this.flash?.room === r.id ? " flash" : ""}${this.hl === r.id ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}${closed ? " fold" : ""}" data-room="${r.id}" style="--rc:${LK.col}"><div class="lg-rh"><a class="lg-rtw" data-act="rfold" data-room="${r.id}" data-tooltip="${closed ? "Afficher le contenu" : "Masquer le contenu"}">${fa(closed ? "fa-chevron-right" : "fa-chevron-down")}</a><a class="lg-ri" data-act="hlroom" data-room="${r.id}" data-tooltip="Voir sur le plan">${fa(K.i)}</a><span class="lg-rnw"><input class="lg-rn" data-rf="name" value="${esc(r.name)}"${ro}><small class="lg-rmeta">${esc(K.n)} · ${r.w}×${r.h}${LK.st.neon ? ` · ${fa("fa-lightbulb")}` : ""}</small></span><em class="lg-rc${n ? "" : " z"}">${n || "vide"}</em>
-      ${ed ? `<a class="lg-x${opt ? " on" : ""}" data-act="ropt" data-room="${r.id}" data-tooltip="Genre, forme, étage, ordre, supprimer">${fa("fa-sliders")}</a>` : ""}</div>
-      ${opt ? `<div class="lg-ropt"><select data-rf="kind">${Object.entries(ROOMK).map(([x, v]) => `<option value="${x}" ${x === r.kind ? "selected" : ""}>${v.n}</option>`).join("")}</select><select data-rf="shape" data-tooltip="Forme sur le plan">${Object.entries(SHAPES).map(([x, v]) => `<option value="${x}" ${x === (r.shape || "rect") ? "selected" : ""}>${v[0]}</option>`).join("")}</select>${floors.length > 1 ? `<select data-rf="floor">${floors.map(f => `<option value="${f.id}" ${f.id === r.floor ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>` : ""}<span class="lg-zs">${ZBTNS(r.id)}</span><a class="lg-x del" data-act="rdel" data-room="${r.id}" data-tooltip="Supprimer">${fa("fa-trash")}</a></div>` : ""}
-      ${opt || (!closed && r.notes) ? `<textarea class="lg-rnotes" data-rf="notes" data-focus="note-${r.id}" placeholder="Notes…" aria-label="Notes de ${esc(r.name)}"${ro}>${esc(r.notes || "")}</textarea>` : ""}
-      ${closed ? "" : this.#lines(a, r.id, r.lines || [], ed, items)}</div>`;
+
+  #selection(a, r, editing, items) {
+    const all = r.lines || [];
+    const open = `<button type="button" data-act="openroom" class="lg-primary" data-room="${r.id}">${fa("fa-box-open")} Ouvrir le stockage ${fa("fa-arrow-right")}</button>`;
+    if (!editing) {
+      const preview = (name, q, img) => `<li>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : fa("fa-pen")}
+        <span>${esc(name)}</span><small>×${esc(q)}</small></li>`;
+      const rows = items.slice(0, 5).map(it => preview(it.name, qtyOf(it), it.img));
+      for (const l of all.slice(0, 5 - rows.length)) rows.push(preview(l.t, l.q || 1));
+      const extra = items.length + all.length - rows.length;
+      return `<div class="lg-selection">${open}
+        ${r.notes ? `<p>${esc(r.notes)}</p>` : ""}
+        ${rows.length ? `<ul>${rows.join("")}${extra ? `<li>+ ${extra} autres</li>` : ""}</ul>` : ""}
+      </div>`;
+    }
+    const fields = r.id === "_g" ? "" : this.#roomFields(a, r);
+    return `<div class="lg-selection">${open}${fields}
+      <details data-section="content"><summary>Objets et repères</summary>${this.#lines(a, r.id, all, true, items)}</details>
+      ${r.id !== "_g" ? `<button type="button" class="lg-delete" data-act="rdel" data-room="${r.id}">${fa("fa-trash")} Supprimer la ${isVehicle(a) ? "zone" : "pièce"}</button>` : ""}
+    </div>`;
+  }
+
+  #roomFields(a, r) {
+    const floors = a.system.floors || [];
+    const option = (id, name, chosen) => `<option value="${esc(id)}" ${id === chosen ? "selected" : ""}>${esc(name)}</option>`;
+    return `<label>Nom<input data-rf="name" value="${esc(r.name)}"></label>
+      <div class="lg-fields">
+        <label>Type<select data-rf="kind">${Object.entries(ROOMK).map(([id, k]) => option(id, k.n, r.kind)).join("")}</select></label>
+        <label>Forme<select data-rf="shape">${Object.entries(SHAPES).map(([id, k]) => option(id, k[0], r.shape || "rect")).join("")}</select></label>
+      </div>
+      ${floors.length > 1 ? `<label>${isVehicle(a) ? "Niveau" : "Étage"}<select data-rf="floor">${floors.map(f => option(f.id, f.name, r.floor || "f0")).join("")}</select></label>` : ""}
+      <label>Notes<textarea class="lg-rnotes" data-rf="notes" data-focus="note-${r.id}" rows="2">${esc(r.notes || "")}</textarea></label>
+      <div class="lg-order">Ordre <span class="lg-zs">${ZBTNS(r.id)}</span></div>
+      ${this.#insp(a, r)}`;
   }
   #lines(a, room, lines, ed, items) {
     const ro = ed ? "" : " readonly disabled"; const onPlan = room !== "_g";
@@ -492,31 +536,52 @@ export class Atelier extends ApplicationV2 {
       ${ed ? `<div class="lg-addrow"><i class="fa-solid fa-plus lg-addi"></i><input class="lg-add" data-add="${room}" data-focus="add-${room}" placeholder="Ex. 2 chaises + Entrée"><a class="lg-x lg-dep" data-act="ideposit" data-room="${room}" data-tooltip="Déposer un vrai objet depuis un personnage">${fa("fa-box-open")}</a></div>` : ""}
       ${!lines.length && !items.length && !ed ? `<small class="lg-none">Vide.</small>` : ""}</div>`;
   }
-  /* ── plan : barre d'outils verticale + vue ── */
-  #plan(a, ed, grouped) {
+  /* Plan de l’étage courant */
+  #plan(a, ed, grouped, rooms, looks) {
     const s = a.system; const V = isVehicle(a); const floors = s.floors?.length ? s.floors : F0(); const fid = this.#curFloor(a);
     const fl = floors.find(f => f.id === fid) || floors[0]; const { cols, rows } = dimOf(fl); const zk = `${a.id}:${fid}`; const z = this.zoom[zk] || 1;
-    const rooms = (s.rooms || []).filter(r => (r.floor || "f0") === fid); const pct = (v, n) => (v / n * 100).toFixed(3) + "%";
+    const pct = (v, n) => (v / n * 100).toFixed(3) + "%";
     const marks = []; const tray = [];
-    const pushMk = (r, k, id, name, q, mk, P, ico) => { if (mk === "none") return; const col = ROOMK[r.kind]?.c || "#7dd3fc";
-      if (P.px == null) { tray.push(`<span class="lg-tr" draggable="${ed}" ${ed ? `data-act="trplace"` : ""} data-k="${k}" data-id="${id}" data-room="${r.id}" style="--rc:${col}" data-tooltip="${ed ? "Clic : au centre de la pièce · glisser : où tu veux" : ""}">${fa(ico)} ${esc(name)}<small>${esc(r.name)}</small></span>`); return; }
-      const at = `data-k="${k}" data-id="${id}" data-room="${r.id}" data-tooltip="${esc(name)}${q > 1 ? " ×" + q : ""}"`; const pos = `left:${pct(r.x + P.px * r.w, cols)};top:${pct(r.y + P.py * r.h, rows)};--rc:${col}`;
+    const pushMk = (r, k, id, name, q, mk, P, ico) => { if (mk === "none") return; const col = looks.get(r.id).col;
+      if (P.px == null) { if (!ed || this.hl !== r.id) return; tray.push(`<span class="lg-tr" draggable="${ed}" ${ed ? `data-act="trplace"` : ""} data-k="${k}" data-id="${id}" data-room="${r.id}" style="--rc:${col}" data-tooltip="${ed ? "Clic : au centre de la pièce · glisser : où tu veux" : ""}">${fa(ico)} ${esc(name)}<small>${esc(r.name)}</small></span>`); return; }
+      const at = `${ed ? "" : 'data-act="jump"'} data-k="${k}" data-id="${id}" data-room="${r.id}" data-tooltip="${esc(name)}${q > 1 ? " ×" + q : ""}"`; const pos = `left:${pct(r.x + P.px * r.w, cols)};top:${pct(r.y + P.py * r.h, rows)};--rc:${col}`;
       if (isShp(mk)) marks.push(`<div class="lg-mk shp m-${mk}" ${at} style="${pos};width:${pct(P.sw || 2, cols)};height:${pct(P.sh || 2, rows)}"><i class="fa-solid ${ico}"></i>${ed ? `<i class="lg-mrs"></i>` : ""}</div>`);
       else marks.push(`<i class="lg-mk ${mk === "dot" ? "dot" : `fa-solid ${ico}`}" ${at} style="${pos}"></i>`); };
-    for (const r of rooms) { for (const l of r.lines || []) pushMk(r, "line", l.id, l.t, l.q, mkOfLine(l), l, furnIcon(l.t)); for (const it of grouped.get(r.id)) pushMk(r, "item", it.id, it.name, qtyOf(it), mkOfItem(it), itF(it), furnIcon(it.name)); }
+    for (const r of rooms) {
+      for (const l of r.lines || []) {
+        if (l.px == null && (!ed || this.hl !== r.id)) continue;
+        pushMk(r, "line", l.id, l.t, l.q, mkOfLine(l), l, furnIcon(l.t));
+      }
+      for (const it of grouped.get(r.id)) {
+        const P = itF(it);
+        if (!MKS[P.mk] || P.mk === "none" || (P.px == null && (!ed || this.hl !== r.id))) continue;
+        pushMk(r, "item", it.id, it.name, qtyOf(it), P.mk, P, furnIcon(it.name));
+      }
+    }
     const W = V ? "zone" : "pièce"; const tool = this.tool || "rect"; const idle = !this.draw && !this.hand && !this.shellEd && !this.sizing;
-    const tb = (act, icon, tip, o = {}) => `<a class="lg-tb${o.on ? " on" : ""}${o.dis ? " dis" : ""}" style="--tc:${o.c || "#7fdcff"}" data-act="${act}" ${o.x || ""} data-tooltip="${tip}" data-tooltip-direction="RIGHT">${fa(icon)}</a>`; const sep = `<span class="lg-tsep"></span>`;
-    let T = "";
-    if (ed) { T += tb("tool", "fa-arrow-pointer", `Sélection : clique une ${W} pour la choisir, glisse-la pour la déplacer, son coin pour l'agrandir`, { on: idle, x: `data-tool="sel"` });
-      for (const [k, [n, i]] of Object.entries(SHAPES)) T += tb("tool", i, `Dessiner : ${n}`, { on: this.draw && tool === k, x: `data-tool="${k}"`, c: "#ff4fd8" });
-      T += tb("tool", V ? "fa-shuttle-space" : "fa-draw-polygon", V ? "Dessiner la coque" : "Dessiner le contour du lieu", { on: this.draw && tool === "shell", x: `data-tool="shell"`, c: "#5eead4" });
-      if (fl.shell?.length) T += tb("shellEd", "fa-bezier-curve", V ? "Modifier la coque" : "Modifier le contour", { on: this.shellEd, c: "#5eead4" }) + tb("shellDel", "fa-eraser", V ? "Effacer la coque" : "Effacer le contour", { c: "#ff5d6c" });
-      T += sep; }
-    T += tb("hand", "fa-hand", "Main : agripper le plan pour le déplacer (sinon : glisser dans le vide)", { on: this.hand, c: "#ffd36b" });
-    T += tb("zoom", "fa-magnifying-glass-plus", "Zoomer (molette sur le plan)", { x: `data-k="${zk}" data-d="1"` }) + `<b class="lg-zl" data-zoomlbl>${Math.round(z * 100)}%</b>` + tb("zoom", "fa-magnifying-glass-minus", "Dézoomer (molette sur le plan)", { x: `data-k="${zk}" data-d="-1"` }) + tb("zfit", "fa-expand", "Tout voir", { x: `data-k="${zk}"` });
-    if (ed) { const h = rooms.find(r => r.id === this.hl); T += sep + tb("sizing", "fa-ruler-combined", "Taille du plan", { on: this.sizing, c: "#5eead4" });
-      T += tb("zord", "fa-angles-up", h ? `Passer « ${esc(h.name)} » devant` : `Devant : choisis d'abord une ${W}`, { dis: !h, x: h ? `data-z="up" data-room="${h.id}"` : "", c: "#c4a5ff" }) + tb("zord", "fa-angles-down", h ? `Passer « ${esc(h.name)} » derrière` : `Derrière : choisis d'abord une ${W}`, { dis: !h, x: h ? `data-z="down" data-room="${h.id}"` : "", c: "#c4a5ff" }); }
-    const fsOn = !!document.fullscreenElement || this._maxed; T += sep + tb("big", fsOn ? "fa-minimize" : "fa-maximize", fsOn ? "Quitter le plein écran (Échap)" : "Plein écran", { c: "#38d6ff", on: fsOn });
+    const floorName = V ? "Niveau" : "Étage";
+    const stage = `<div class="lg-floor">
+      <label>${fa("fa-layer-group")}<span>${floorName}</span>
+        <select data-plan-floor aria-label="${floorName}">${floors.map(f => `<option value="${f.id}" ${f.id === fid ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
+      </label>
+      ${ed ? `<button type="button" data-act="renfloor" data-floor="${fid}" aria-label="Renommer" title="Renommer">${fa("fa-pen")}</button>
+        <button type="button" data-act="addfloor">${fa("fa-plus")} ${floorName}</button>` : ""}
+      ${a.isOwner ? `<button type="button" class="lg-primary" data-act="editplan" aria-pressed="${ed}">
+        ${fa(ed ? "fa-check" : "fa-pen-ruler")} ${ed ? "Terminer" : "Aménager"}</button>` : ""}
+    </div>`;
+    const tools = ed ? `<div class="lg-tools">
+      <button type="button" data-act="tool" data-tool="sel" aria-pressed="${idle}">${fa("fa-arrow-pointer")} Sélection</button>
+      <button type="button" data-act="tool" data-tool="rect" aria-pressed="${this.draw && tool === "rect"}">${fa("fa-square")} Tracer</button>
+      <select data-shape-tool aria-label="Autres formes">
+        <option value="">Autres formes</option>
+        ${Object.entries(SHAPES).slice(1).map(([id, shape]) => `<option value="${id}" ${this.draw && tool === id ? "selected" : ""}>${shape[0]}</option>`).join("")}
+        <option value="shell" ${this.draw && tool === "shell" ? "selected" : ""}>${V ? "Tracer la coque" : "Tracer le contour"}</option>
+        ${fl.shell?.length ? `<option value="shellEd" ${this.shellEd ? "selected" : ""}>Modifier le contour</option><option value="shellDel">Effacer le contour</option>` : ""}
+      </select>
+      <button type="button" data-act="sizing" aria-pressed="${!!this.sizing}">${fa("fa-ruler-combined")} Grille</button>
+      <button type="button" data-act="undo" aria-label="Annuler" title="Annuler" ${this.hist[a.id]?.length ? "" : "disabled"}>${fa("fa-rotate-left")}</button>
+      <button type="button" data-act="redo" aria-label="Rétablir" title="Rétablir" ${this.redo[a.id]?.length ? "" : "disabled"}>${fa("fa-rotate-right")}</button>
+    </div>` : "";
     const sizing = ed && this.sizing ? (() => { const B = baseDim(a), U = usedExt(s, fid); return `<div class="lg-sizebar"><b>${fa("fa-ruler-combined")} ${esc(fl.name)}</b><label>Colonnes<input type="number" min="${U.cols}" max="${MAXD}" value="${cols}" data-psz="cols"></label><span>×</span><label>Lignes<input type="number" min="${U.rows}" max="${MAXD}" value="${rows}" data-psz="rows"></label>
       <select data-psz="preset"><option value="">Dimensions de base…</option>${Object.entries(PLAN_PRESETS).map(([g, L]) => `<optgroup label="${g}">${L.map(([n, c, r]) => `<option value="${c}x${r}">${n} — ${c} × ${r}</option>`).join("")}</optgroup>`).join("")}</select>
       <a class="lg-b xs" style="--bc:#b46bff" data-act="szbase" data-c="${B[0]}" data-r="${B[1]}">${fa("fa-wand-magic-sparkles")} Selon le type (${B[0]} × ${B[1]})</a><a class="lg-b xs" style="--bc:#3ddc84" data-act="sizing">${fa("fa-check")} Terminer</a><small>Ou étire le plan par ses poignées. Minimum : ${U.cols} × ${U.rows}.</small></div>`; })() : "";
@@ -527,17 +592,34 @@ export class Atelier extends ApplicationV2 {
     const ranks = new Map(zSorted(rooms).map((r, i) => [r.id, i]));
     const room = r => { const K = ROOMK[r.kind] || ROOMK.autre; const n = (r.lines || []).length + grouped.get(r.id).length; const shp = r.shape === "poly" && r.pts?.length >= 3 ? "poly" : (SHAPES[r.shape] ? r.shape : "rect"); let clip = "", inner = "";
       if (shp === "poly") { const rel = r.pts.map(q => [(q[0] - r.x) / r.w * 100, (q[1] - r.y) / r.h * 100]); clip = `clip-path:polygon(${rel.map(q => `${q[0].toFixed(2)}% ${q[1].toFixed(2)}%`).join(",")});`; inner = `<svg class="lg-psvg" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${rel.map(q => q.map(v => v.toFixed(2)).join(",")).join(" ")}"/></svg>`; }
-      const LB = roomLook(r).lb; const lbl = LB.show === false ? "" : `<span class="lg-prn${LB.x != null ? " free" : ""}" style="${labelCss(r)}">${LB.icon === false ? "" : fa(K.i) + " "}${esc(r.name)}${n && LB.count !== false ? `<small>${n}</small>` : ""}</span>`;
-      return `<div class="lg-pr shp-${shp}${roomCls(r)}${this.hl === r.id ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}" data-room="${r.id}"${ed ? "" : ` data-act="jump" data-uuid="${a.uuid}"`} style="left:${pct(r.x, cols)};top:${pct(r.y, rows)};width:${pct(r.w, cols)};height:${pct(r.h, rows)};${roomCss(r)}z-index:${10 + ranks.get(r.id)};${clip}">${inner}${lbl}${ed && shp !== "poly" ? `<i class="lg-rs"></i>` : ""}</div>`; };
-    const empty = !rooms.length && !this.draw && !fl.shell?.length;
-    const hint = this.draw ? (tool === "poly" || tool === "shell" ? "Clique les points du contour · clique le premier point (ou Entrée) pour fermer · Retour arrière : dernier point · Échap : annuler" : `Glisse sur la grille pour dessiner une ${W}`) : this.shellEd ? "Glisse les points · double-clic sur un bord : ajouter un point · clic droit : retirer" : this.hand ? "Main : agrippe le plan pour le déplacer" : "";
-    return `<div class="lg-tbar">${T}</div><div class="lg-vwrap">${sizing}
+      const look = looks.get(r.id); const LB = look.lb; const lbl = LB.show === false ? "" : `<span class="lg-prn${LB.x != null ? " free" : ""}" style="${labelCss(look)}">${LB.icon === false ? "" : fa(K.i) + " "}${esc(r.name)}${n && LB.count !== false ? `<small>${n}</small>` : ""}</span>`;
+      return `<div class="lg-pr shp-${shp}${roomCls(look)}${this.hl === r.id ? " hl" : ""}${this.multi.has(r.id) ? " ms" : ""}" data-room="${r.id}"${ed ? "" : ` data-act="jump" data-uuid="${a.uuid}"`} style="left:${pct(r.x, cols)};top:${pct(r.y, rows)};width:${pct(r.w, cols)};height:${pct(r.h, rows)};${roomCss(look)}z-index:${10 + ranks.get(r.id)};${clip}">${inner}${lbl}${ed && shp !== "poly" ? `<i class="lg-rs"></i>` : ""}</div>`; };
+    const empty = !rooms.length && !this.draw && !this.sizing && !this.shellEd;
+    const hint = this.pickSize ? "Choisis la pièce dont tu veux reprendre la taille."
+      : this.draw ? (tool === "poly" || tool === "shell" ? "Place les points puis appuie sur Entrée pour fermer le contour." : `Glisse sur la grille pour tracer une ${W}.`)
+      : this.shellEd ? "Déplace un point ou double-clique sur un bord pour en ajouter un."
+      : this.hand ? "Fais glisser le plan pour te déplacer."
+      : ed ? "Déplace une forme ou étire son coin." : "";
+    const zoom = `<div class="lg-zoom">
+      <button type="button" data-act="hand" aria-pressed="${!!this.hand}" aria-label="Déplacer la vue" title="Déplacer la vue">${fa("fa-hand")}</button>
+      <button type="button" data-act="zoom" data-d="-1" data-k="${zk}" aria-label="Réduire">${fa("fa-minus")}</button>
+      <span data-zoomlbl>${Math.round(z * 100)}%</span>
+      <button type="button" data-act="zoom" data-d="1" data-k="${zk}" aria-label="Zoomer">${fa("fa-plus")}</button>
+      <button type="button" data-act="zfit" data-k="${zk}">Ajuster</button>
+      <button type="button" data-act="big">${fa(this.wide ? "fa-compress" : "fa-expand")} ${this.wide ? "Réduire" : "Agrandir"}</button>
+    </div>`;
+    return `<div class="lg-vwrap">${stage}${tools}${sizing}
+      ${hint ? `<div class="lg-guide">${hint}</div>` : ""}
+      <div class="lg-map">
       <div class="lg-planvp${this.hand ? " hand" : ""}${this.pickSize ? " picking" : ""}" data-vp="${zk}" tabindex="0"><div class="lg-plan${this.draw ? " drawing" : ""}${ed ? " ed" : ""}${this.sizing ? " sizing" : ""}" data-floor="${fid}" data-cols="${cols}" data-rows="${rows}" style="--cols:${cols};--rows:${rows};--z:${z}">${shell}${rooms.map(room).join("")}${marks.join("")}${vxs.join("")}${ed && this.sizing ? `<i class="lg-sz e" data-sz="e"></i><i class="lg-sz s" data-sz="s"></i><i class="lg-sz se" data-sz="se"></i>` : ""}</div></div>
-      <div class="lg-flabel">${fa("fa-layer-group")} ${esc(fl.name)}<small>${cols} × ${rows}</small></div>
-      ${empty ? `<div class="lg-planempty">${fa("fa-pen-ruler")} ${V ? "Aucune zone sur ce niveau." : "Aucune pièce à cet étage."}${ed ? `<span>Choisis une forme dans la barre d'outils puis trace sur la grille${V && !s.rooms?.length && floors.length === 1 ? `, ou <a class="lg-b xs" style="--bc:#3ddc84" data-act="vtpl">${fa("fa-wand-magic-sparkles")} Zones de départ</a>` : "."}</span>` : ""}</div>` : ""}
-      ${hint || this.pickSize ? `<div class="lg-hint">${this.pickSize ? "Clique la pièce dont il faut reprendre la taille · Échap : annuler" : hint}</div>` : ""}
-      ${ed && !this.draw && !this.sizing ? this.#insp(a, rooms.find(r => r.id === this.hl)) : ""}
-      ${tray.length ? `<div class="lg-tray"><b>${fa("fa-hand-pointer")} À placer</b>${tray.join("")}</div>` : ""}</div>`;
+      ${empty ? `<div class="lg-start">
+          <b>${V ? "Aucune zone sur ce niveau" : "Aucune pièce à cet étage"}</b>
+          ${a.isOwner ? `<button type="button" class="lg-primary" data-act="addroom">${fa("fa-plus")} Ajouter une ${W}</button>` : ""}
+          ${a.isOwner && V && !s.rooms?.length && !fl.shell?.length && floors.length === 1 ? `<button type="button" data-act="vtpl">${fa("fa-wand-magic-sparkles")} Générer les zones</button>` : ""}
+        </div>` : ""}
+      </div>
+      ${tray.length ? `<div class="lg-tray"><b>Repères à placer</b>${tray.join("")}</div>` : ""}
+      ${zoom}</div>`;
   }
 
   /* ── affichage : on garde les défilements, le champ actif et le texte en cours ── */
@@ -545,36 +627,59 @@ export class Atelier extends ApplicationV2 {
     const q = s => content.querySelector(s); const vp0 = q(".lg-planvp");
     const keep = { list: q(".lg-list")?.scrollTop || 0, view: q(".lg-view")?.scrollTop || 0, sel: q(".lg-page")?.dataset.uuid };
     if (vp0) this.vpKeep[vp0.dataset.vp] = { l: vp0.scrollLeft, t: vp0.scrollTop };
+    const restoreFocus = document.activeElement === document.body || this.host.element.contains(document.activeElement);
     const act = document.activeElement; const fk = keep.sel === this.sel && act && content.contains(act) ? act.dataset.focus : null; const draft = fk ? act.value : null; const caret = fk && act.selectionStart != null ? act.selectionStart : null;
-    content.querySelector(".lg-mkmenu")?.remove();
+    this.closeMenu?.();
+    const previousRoom = q(".lg-room.hl")?.dataset.room;
+    const sections = [...content.querySelectorAll("details[open]")].map(d => d.dataset.section || "property");
     content.innerHTML = html;
+    if (previousRoom === this.hl || sections.includes("property")) {
+      for (const section of content.querySelectorAll("details")) {
+        section.open = sections.includes(section.dataset.section || "property");
+      }
+    }
     if (keep.sel === this.sel) { const l = q(".lg-list"); if (l) l.scrollTop = keep.list; const v = q(".lg-view"); if (v) v.scrollTop = keep.view; }
     if (fk) { const el = q(`[data-focus="${fk}"]`); if (el && !el.disabled) { el.value = draft; el.focus({ preventScroll: true }); if (caret != null) try { el.setSelectionRange(caret, caret); } catch (e) { console.debug("vehicules-manhwa", e); } } }
     const ta = q("textarea.lg-notes"); if (ta) { ta.style.height = "auto"; ta.style.height = Math.max(180, ta.scrollHeight) + "px"; }
     if (this.flash) {
-      const f = this.flash;
-      requestAnimationFrame(() => {
-        const row = content.querySelector(".lg-line.flash,.lg-item.flash") || content.querySelector(".lg-room.flash");
-        row?.scrollIntoView({ block: "nearest" });
-      });
-      clearTimeout(this.flashTimeout);
-      this.flashTimeout = setTimeout(() => {
-        if (this.flash !== f) return;
-        this.flash = null;
-        content.querySelectorAll(".flash").forEach(e => e.classList.remove("flash"));
-      }, 1600);
+      const row = q(".lg-line.flash,.lg-item.flash") || q(".lg-room.hl .lg-pick");
+      const section = row?.closest("details");
+      if (section) section.open = true;
+      if (row) row.scrollIntoView({ block: "nearest" });
+      if (row?.classList.contains("lg-pick")) q("[data-act=openroom]")?.scrollIntoView({ block: "nearest" });
+      this.flash = null;
     }
-    const after = () => { const vp = q(".lg-planvp[data-vp]"); if (!vp) return; const k = vp.dataset.vp, p = vp.querySelector(".lg-plan");
-      if (!this.zoom[k] && p) { this.zoom[k] = this.#fitZ(vp, p); p.style.setProperty("--z", this.zoom[k]); const l = q("[data-zoomlbl]"); if (l) l.textContent = `${Math.round(this.zoom[k] * 100)}%`; }
-      else if (this.vpKeep[k]) { vp.scrollLeft = this.vpKeep[k].l; vp.scrollTop = this.vpKeep[k].t; }
-      if (this._center) { const c = this._center; this._center = null; requestAnimationFrame(() => this.#centerOn(c)); } };
-    const wait = (n = 0) => { const vp = q(".lg-planvp"); if (vp && vp.clientWidth < 80 && n < 20) return setTimeout(() => wait(n + 1), 100); after(); };
-    requestAnimationFrame(() => wait());
+    this.observer?.disconnect();
+    const vp = q(".lg-planvp");
+    if (vp) {
+      const k = vp.dataset.vp;
+      const plan = vp.querySelector(".lg-plan");
+      const fit = () => {
+        if (!vp.isConnected || vp.clientWidth < 40 || this.manualZoom.has(k)) return;
+        this.zoom[k] = this.#fitZ(vp, plan);
+        plan.style.setProperty("--z", this.zoom[k]);
+        q("[data-zoomlbl]").textContent = `${Math.round(this.zoom[k] * 100)}%`;
+      };
+      this.observer = new ResizeObserver(fit);
+      this.observer.observe(vp);
+      fit();
+      if (this.vpKeep[k]) {
+        vp.scrollLeft = this.vpKeep[k].l;
+        vp.scrollTop = this.vpKeep[k].t;
+      }
+      if (this._center) this.#centerOn(this._center);
+      this._center = null;
+      if (this.pp) this.#ppDraw(plan);
+    }
+    if (restoreFocus && !content.contains(document.activeElement)) {
+      content.tabIndex = -1;
+      (vp || content).focus({ preventScroll: true });
+    }
     if (content.dataset.lgBound) return; content.dataset.lgBound = "1";
     content.addEventListener("click", ev => this.#click(ev).catch(reportError)); content.addEventListener("change", ev => this.#change(ev).catch(reportError)); content.addEventListener("keydown", ev => this.#key(ev).catch(reportError));
     content.addEventListener("input", ev => { if (ev.target.dataset?.rs || ev.target.dataset?.rl) this.#preview(ev.target); if (ev.target.classList.contains("lg-notes")) { ev.target.style.height = "auto"; ev.target.style.height = Math.max(180, ev.target.scrollHeight) + "px"; } });
     content.addEventListener("focusout", () => setTimeout(() => { if (this.rendered && this.pend && !content.contains(document.activeElement)) { this.pend = false; this.render(); } }, 60));
-    content.addEventListener("dragstart", ev => this.#dragStart(ev)); content.addEventListener("dragover", ev => { const z = ev.target.closest?.(".lg-lines,.lg-room,.lg-plan"); if (z) { ev.preventDefault(); z.classList.add("over"); } });
+    content.addEventListener("dragstart", ev => this.#dragStart(ev)); content.addEventListener("dragover", ev => { const z = ev.target.closest?.(".lg-lines,.lg-room,.lg-plan"); if (this.editing && z) { ev.preventDefault(); z.classList.add("over"); } });
     content.addEventListener("dragleave", ev => ev.target.closest?.(".over")?.classList.remove("over")); content.addEventListener("drop", ev => this.#drop(ev).catch(reportError));
     content.addEventListener("pointerdown", ev => this.#planDown(ev));
     /* surbrillance croisée : survol d'une pièce dans la liste ↔ sur le plan, d'un meuble ↔ son repère */
@@ -584,15 +689,18 @@ export class Atelier extends ApplicationV2 {
     content.addEventListener("wheel", ev => { const vp = ev.target.closest?.(".lg-planvp"); if (!vp) return; ev.preventDefault(); const k = vp.dataset.vp; this.#setZoom(k, (this.zoom[k] || 1) * (ev.deltaY < 0 ? 1.15 : .87), { x: ev.clientX, y: ev.clientY }); }, { passive: false });
     content.addEventListener("contextmenu", ev => { const vx = ev.target.closest?.(".lg-vx"); if (!vx) return; ev.preventDefault(); this.#vxDel(vx).catch(reportError); });
     content.addEventListener("dblclick", ev => this.#vxAdd(ev).catch(reportError));
-    this._fsH = () => this.#fsChange(); document.addEventListener("fullscreenchange", this._fsH);
-    /* Échap en plein écran : on sort du plein écran sans fermer la fenêtre */
-    this._escH = ev => { if (ev.key !== "Escape" || this.pp || !this.rendered) return; if (!document.fullscreenElement && !this._maxed) return; if (this.element?.querySelector(".lg-mkmenu")) return;
-      ev.stopPropagation(); ev.preventDefault(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else this.#unmax(); };
-    document.addEventListener("keydown", this._escH, true);
   }
-  _onClose(options) { clearTimeout(_rt); clearTimeout(this.flashTimeout); super._onClose?.(options); if (this._fsH) document.removeEventListener("fullscreenchange", this._fsH); this._fsH = null; if (this._escH) document.removeEventListener("keydown", this._escH, true); this._escH = null; if (this._fsPrev && document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); this._maxed = false; this.#ppKeys(false); }
+
+  dispose() {
+    this.observer?.disconnect();
+    this.closeMenu?.();
+    this.cancelGesture?.();
+    this.#ppKeys(false);
+    this.area = null;
+  }
+
   #fitZ(vp, p) { return Math.max(.012, Math.min(2, (vp.clientWidth - 36) / (+p.dataset.cols * CELL), (vp.clientHeight - 36) / (+p.dataset.rows * CELL))); }
-  #setZoom(key, z, around = null) { z = Math.max(.012, Math.min(4, Math.round(z * 1000) / 1000)); const vp = this.element?.querySelector(".lg-planvp"); const p = vp?.querySelector(".lg-plan"); const old = this.zoom[key] || 1; this.zoom[key] = z;
+  #setZoom(key, z, around = null) { this.manualZoom.add(key); z = Math.max(.012, Math.min(4, Math.round(z * 1000) / 1000)); const vp = this.element?.querySelector(".lg-planvp"); const p = vp?.querySelector(".lg-plan"); const old = this.zoom[key] || 1; this.zoom[key] = z;
     if (p) { let cx = vp.clientWidth / 2, cy = vp.clientHeight / 2; if (around) { const b = vp.getBoundingClientRect(); cx = around.x - b.left; cy = around.y - b.top; }
       const pb = p.getBoundingClientRect(), vb = vp.getBoundingClientRect(); const px = (vb.left + cx - pb.left) / old, py = (vb.top + cy - pb.top) / old;
       p.style.setProperty("--z", z); const pb2 = p.getBoundingClientRect(); vp.scrollLeft += (pb2.left + px * z) - (vb.left + cx); vp.scrollTop += (pb2.top + py * z) - (vb.top + cy); }
@@ -601,19 +709,19 @@ export class Atelier extends ApplicationV2 {
   #centerOn(sel) { const vp = this.element?.querySelector(".lg-planvp"); const t = vp?.querySelector(sel); if (!t) return; const b = t.getBoundingClientRect(), v = vp.getBoundingClientRect();
     vp.scrollTo({ left: vp.scrollLeft + (b.left + b.width / 2) - (v.left + v.width / 2), top: vp.scrollTop + (b.top + b.height / 2) - (v.top + v.height / 2), behavior: "smooth" }); }
   #ping(id) { const m = this.element?.querySelector(`.lg-mk[data-id="${id}"]`); if (!m) return; this.#centerOn(`.lg-mk[data-id="${id}"]`); m.classList.remove("ping"); void m.offsetWidth; m.classList.add("ping"); setTimeout(() => m.classList.remove("ping"), 2600); }
-  /* vrai plein écran : toute la page passe en plein écran et la fenêtre la remplit (les dialogues restent visibles) */
-  async #toggleFs() { if (document.fullscreenElement) return document.exitFullscreen().catch(() => {}); if (this._maxed) return this.#unmax();
-    this._fsPrev = { ...this.position }; try { await document.documentElement.requestFullscreen(); } catch (e) { this._fsPrev = null; this.#max(); } }
-  /* repli si le navigateur refuse le plein écran : la fenêtre remplit toute la page (Échap ou le même bouton pour revenir) */
-  #max() { this._maxPrev = { ...this.position }; this._maxed = true; this.setPosition({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }); this.element?.classList.add("lg-fs"); for (const k of Object.keys(this.zoom)) delete this.zoom[k]; this.render(); }
-  #unmax() { this._maxed = false; this.element?.classList.remove("lg-fs"); this.setPosition(this._maxPrev || {}); this._maxPrev = null; for (const k of Object.keys(this.zoom)) delete this.zoom[k]; this.render(); }
-  #fsChange() { if (!this.rendered) return; const on = !!document.fullscreenElement;
-    if (on && this._fsPrev) setTimeout(() => { this.setPosition({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }); this.element?.classList.add("lg-fs"); for (const k of Object.keys(this.zoom)) delete this.zoom[k]; this.render(); }, 120);
-    else if (!on && this._fsPrev) { const p = this._fsPrev; this._fsPrev = null; this.element?.classList.remove("lg-fs"); this.setPosition(p); for (const k of Object.keys(this.zoom)) delete this.zoom[k]; setTimeout(() => { if (this.rendered) this.render(); }, 60); } }
   /** rafraîchir sans perdre une saisie en cours */
   refresh() { if (this.busy) { this.pend = true; return; } const el = this.element; const act = document.activeElement; if (el && act && el.contains(act) && /INPUT|TEXTAREA|SELECT/.test(act.tagName) && !act.classList.contains("lg-add")) { this.pend = true; return; } this.render(); }
-  /* va à une pièce : bon étage, catégorie ouverte, surlignée, vue centrée */
-  #focusRoom(a, roomId, { flash = true } = {}) { const r = roomOf(a?.system || {}, roomId); if (!r) return; const f = r.floor || "f0"; this.floor[a.id] = f; this.ffold.delete(`${a.id}:${f}`); this.rfold.delete(r.id); this.hl = r.id; this.view = "plan"; if (flash) this.flash = { room: r.id }; this._center = `.lg-pr[data-room="${r.id}"]`; }
+  #focusRoom(a, roomId) {
+    const r = roomOf(a.system, roomId);
+    if (!r && roomId !== "_g") return;
+    if (r) this.floor[a.id] = r.floor || "f0";
+    this.multi.clear();
+    this.hl = roomId;
+    this.view = "plan";
+    this.flash = { room: roomId };
+    this._center = r ? `.lg-pr[data-room="${r.id}"]` : null;
+  }
+
   /* menu « repère sur le plan » d'un meuble ou d'un objet */
   #mkMenu(btn) {
     const wrap = this.element?.querySelector(".lg-wrap"); if (!wrap) return; const old = wrap.querySelector(".lg-mkmenu"); if (old) { const same = old.dataset.id === btn.dataset.id; old.remove(); if (same) return; }
@@ -622,8 +730,9 @@ export class Atelier extends ApplicationV2 {
     m.innerHTML = `<b>Repère sur le plan</b>${Object.entries(MKS).map(([k, [n, i]]) => `<a data-mk="${k}" class="${k === cur ? "on" : ""}">${fa(i)} ${n}</a>`).join("")}`;
     const b = btn.getBoundingClientRect(), w = wrap.getBoundingClientRect(); m.style.left = `${Math.min(b.left - w.left, w.width - 190)}px`; m.style.top = `${b.bottom - w.top + 4}px`; wrap.appendChild(m);
     if (b.bottom + m.offsetHeight > w.bottom - 6) m.style.top = `${b.top - w.top - m.offsetHeight - 4}px`;
-    const close = e => { if (e && m.contains(e.target)) return; m.remove(); document.removeEventListener("pointerdown", close, true); };
-    setTimeout(() => document.addEventListener("pointerdown", close, true), 0);
+    const close = e => { if (e && m.contains(e.target)) return; this.closeMenu = null; m.remove(); document.removeEventListener("pointerdown", close, true); };
+    this.closeMenu = close;
+    document.addEventListener("pointerdown", close, true);
     m.addEventListener("click", async e => { const o = e.target.closest("[data-mk]"); if (!o) return; close(); const k = o.dataset.mk; const P = ref.k === "item" ? itF(a.items.get(ref.id)) : (linesOf(a.system, ref.room)?.find(l => l.id === ref.id) || {});
       const patch = { mk: k }; if (k !== "none" && P.px == null) { patch.px = .5; patch.py = .5; } if (isShp(k) && !P.sw) { patch.sw = 2; patch.sh = 2; } await this.#setMark(a, ref, patch); });
   }
@@ -638,14 +747,24 @@ export class Atelier extends ApplicationV2 {
     const act = el.dataset.act;
     const a = this.doc;
     if (!a) return this.close();
-    if (!a.isOwner && !["storage", "veh", "jump", "view", "ffold", "rfold", "big", "zoom", "zfit", "hand", "hlroom", "lsee", "where", "iopen", "floor"].includes(act)) return;
+    if (!a.isOwner && !["storage", "veh", "jump", "view", "openroom", "big", "zoom", "zfit", "hand", "lsee", "where", "iopen"].includes(act)) return;
     switch (act) {
-      case "storage": { const uuid = this.sel; await this.close(); return globalThis.VEHICULES?.logement(uuid); }
-      case "veh": return a?.sheet.render(true);
-      case "jump": if (a) this.#focusRoom(a, el.dataset.room); return this.render();
+      case "storage": return this.close();
+      case "openroom": return this.host.showStorage(el.dataset.room);
+      case "veh": return a.sheet.render(true);
+      case "jump":
+        if (this.hl === el.dataset.room && el.classList.contains("lg-pick")) { this.multi.clear(); this.hl = null; }
+        else this.#focusRoom(a, el.dataset.room);
+        this.wide = false;
+        return this.render();
+      case "editplan":
+        this.#changeView("plan");
+        this.multi.clear();
+        this.editing = !this.editing;
+        this.wide = false;
+        return this.render();
       case "view": this.#changeView(el.dataset.v); return this.render();
-      case "ffold": { if (!a) return; const k = `${a.id}:${el.dataset.floor}`; if (this.ffold.has(k)) this.ffold.delete(k); else this.ffold.add(k); return this.render(); }
-      case "rfold": { const k = el.dataset.room; if (this.rfold.has(k)) this.rfold.delete(k); else this.rfold.add(k); return this.render(); }
+      case "undo": case "redo": return this.#undo(a, act === "redo");
       case "inspmin": { this.inspMin = !this.inspMin; return this.render(); }
       case "stcopy": { const r = roomOf(a.system, this.hl); if (!r) return; this.styleClip = { style: foundry.utils.deepClone(r.style || {}), label: foundry.utils.deepClone(r.label || {}) }; delete this.styleClip.label.x; delete this.styleClip.label.y; ui.notifications.info("Style copié."); return this.render(); }
       case "stpaste": { if (!this.styleClip) return; const ids = this.#selIds(a); this.#snap(a); return mut(a, s => { for (const id of ids) { const x = roomOf(s, id); if (!x) continue; x.style = foundry.utils.deepClone(this.styleClip.style); const pos = { x: x.label?.x, y: x.label?.y }; x.label = { ...foundry.utils.deepClone(this.styleClip.label), ...(pos.x != null ? pos : {}) }; } return rl(s); }); }
@@ -654,15 +773,11 @@ export class Atelier extends ApplicationV2 {
       case "samesize": { this.pickSize = this.#selIds(a); return this.render(); }
       case "rdup": { const fid = this.#curFloor(a); const fl = (a.system.floors?.length ? a.system.floors : F0()).find(f => f.id === fid) || F0()[0]; const { cols, rows } = dimOf(fl); return this.#paste(a, this.#selIds(a).map(id => foundry.utils.deepClone(roomOf(a.system, id))), fid, cols, rows, false); }
       case "stkind": { if (!game.user.isGM) return; const r = roomOf(a.system, this.hl); if (!r) return; const all = foundry.utils.deepClone(game.settings.get(MOD, "roomStyles") || {}); const lab = foundry.utils.deepClone(r.label || {}); delete lab.x; delete lab.y; all[r.kind] = { style: foundry.utils.deepClone(r.style || {}), label: lab }; await game.settings.set(MOD, "roomStyles", all); ui.notifications.info(`Style par défaut des « ${(ROOMK[r.kind] || ROOMK.autre).n} » enregistré.`); return; }
-      case "ropt": { const k = el.dataset.room; if (this.ropt.has(k)) this.ropt.delete(k); else this.ropt.add(k); return this.render(); }
-      case "big": return this.#toggleFs();
+      case "big": this.wide = !this.wide; return this.render();
       case "zoom": { const k = el.dataset.k; if (!k) return; this.#setZoom(k, (this.zoom[k] || 1) * (Number(el.dataset.d) > 0 ? 1.25 : .8)); return; }
-      case "zfit": { const vp = this.element?.querySelector(".lg-planvp"), p = vp?.querySelector(".lg-plan"); if (!p) return; this.#setZoom(el.dataset.k, this.#fitZ(vp, p)); vp.scrollLeft = 0; vp.scrollTop = 0; return; }
-      case "hand": this.hand = !this.hand; this.draw = false; this.pp = null; this.shellEd = false; this.sizing = false; return this.render();
-      case "sizing": this.sizing = !this.sizing; this.draw = false; this.pp = null; this.shellEd = false; this.hand = false; return this.render();
-      case "tool": { const k = el.dataset.tool; this.pp = null; this.#ppKeys(false); if (k === "sel" || (this.draw && this.tool === k)) { this.draw = false; this.hand = false; this.shellEd = false; this.sizing = false; } else { this.tool = k; this.draw = true; this.hand = false; this.sizing = false; this.shellEd = false; } return this.render(); }
-      case "shellEd": this.shellEd = !this.shellEd; this.draw = false; this.pp = null; this.hand = false; return this.render();
-      case "hlroom": { if (!a) return; if (this.hl === el.dataset.room) { this.hl = null; return this.render(); } this.#focusRoom(a, el.dataset.room, { flash: false }); return this.render(); }
+      case "zfit": { const vp = this.element?.querySelector(".lg-planvp"), p = vp?.querySelector(".lg-plan"); if (!p) return; this.#setZoom(el.dataset.k, this.#fitZ(vp, p)); this.manualZoom.delete(el.dataset.k); vp.scrollLeft = 0; vp.scrollTop = 0; return; }
+      case "hand": case "sizing": case "tool":
+        return this.#chooseTool(act === "tool" ? el.dataset.tool : act);
       case "lsee": return this.#ping(el.dataset.id);
       case "mkmenu": if (a?.isOwner) this.#mkMenu(el); return;
       case "where": { const P = a.system.place || {}; const api = csmApi(); if (api && P.gal) api.open({ lvl: { k: "surface", gal: P.gal, sys: P.sys, pl: P.pl, ...(P.moon != null ? { moon: P.moon } : {}) } }); return; }
@@ -671,15 +786,13 @@ export class Atelier extends ApplicationV2 {
         const r = await DialogV2.wait({ window: { title: "Détenteurs", icon: "fa-solid fa-key" }, classes: ["vm-dialog"], position: { width: 560 }, content: `<div class="vm-dlg">${holderChoices(a.system.holders || [])}</div>`, buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (e, b) => readHolders(b.form) }, { action: "no", label: "Annuler" }], rejectClose: false });
         if (!r || r === "no") return; return gmDo("propHolders", { uuid: a.uuid, holders: r }); }
       case "delprop": { const ok = await DialogV2.confirm({ window: { title: "Retirer ce bien ?" }, classes: ["vm-dialog"], content: `<p>« ${esc(a.name)} » sera supprimé du registre${a.items.size ? ` (${a.items.size} objet${a.items.size > 1 ? "s" : ""} déposé${a.items.size > 1 ? "s" : ""} dedans)` : ""}.</p>` }); if (!ok) return; const r = await gmDo("propDelete", { uuid: a.uuid }); if (r) await this.close(); return; }
-      case "floor": this.#changeView("plan"); this.multi.clear(); this.floor[a.id] = el.dataset.floor; this.ffold.delete(`${a.id}:${el.dataset.floor}`); this.hl = null; return this.render();
       case "addfloor": { const V = isVehicle(a); const fl = a.system.floors || []; const cur = fl.find(f => f.id === this.#curFloor(a)) || fl[0]; const D = dimOf(cur), B = baseDim(a);
         const r = await DialogV2.wait({ window: { title: V ? "Nouveau niveau" : "Nouvel étage", icon: "fa-solid fa-layer-group" }, classes: ["vm-dialog"], position: { width: 460 },
           content: `<div class="vm-dlg"><label>Nom<input name="n" value="${V ? `Niveau ${fl.length + 1}` : `Étage ${fl.length}`}" autofocus></label><label class="lg-chk"><input type="radio" name="d" value="same" checked> Même dimension que « ${esc(cur?.name || "l'étage actuel")} » (${D.cols} × ${D.rows})</label><label class="lg-chk"><input type="radio" name="d" value="base"> Dimension de base (${B[0]} × ${B[1]})</label></div>`,
           buttons: [{ action: "ok", label: "Créer", icon: "fa-solid fa-check", default: true, callback: (e, b) => ({ n: b.form.elements.n.value.trim(), d: b.form.elements.d.value }) }, { action: "no", label: "Annuler" }], rejectClose: false });
-        if (!r || r === "no" || !r.n) return; const id = rid(); this.floor[a.id] = id; const dim = r.d === "same" ? D : { cols: B[0], rows: B[1] };
+        if (!r || r === "no" || !r.n) return; const id = rid(); this.#changeView("plan"); this.hl = null; this.multi.clear(); this.floor[a.id] = id; const dim = r.d === "same" ? D : { cols: B[0], rows: B[1] };
         return mut(a, s => { s.floors = (s.floors?.length ? s.floors : F0()); s.floors.push({ id, name: r.n, cols: dim.cols, rows: dim.rows }); return { "system.floors": s.floors }; }); }
       case "szbase": return this.#resizeFloor(a, this.#curFloor(a), +el.dataset.c, +el.dataset.r);
-      case "shellDel": { const fid = this.#curFloor(a); this.shellEd = false; return mut(a, s => { const f = (s.floors || []).find(x => x.id === fid); if (!f?.shell) return false; delete f.shell; return { "system.floors": s.floors }; }); }
       case "renfloor": { const f = (a.system.floors || []).find(x => x.id === el.dataset.floor); const n = await askText(isVehicle(a) ? "Renommer le niveau" : "Renommer l'étage", "Nom", f?.name || ""); if (!n) return; return mut(a, s => { s.floors = s.floors?.length ? s.floors : F0(); const x = s.floors.find(y => y.id === el.dataset.floor); if (!x) return false; x.name = n; return { "system.floors": s.floors }; }); }
       case "vtpl": {
         if (!isVehicle(a)) return;
@@ -699,8 +812,8 @@ export class Atelier extends ApplicationV2 {
         if (saved) return log(a, "info", "Zones de départ créées dans Domaine.");
         return;
       }
-      case "addroom": { const r = await askRoom(); if (!r) return; const fid = this.#curFloor(a); const spot = freeSpot(a.system.rooms || [], fid, 5, 4, ...Object.values(dimOf((a.system.floors || []).find(f => f.id === fid)))); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, ...spot, notes: "", lines: [] };
-        await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); this.flash = { room: room.id }; this.hl = room.id; return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} ajoutée : ${r.name}.`); }
+      case "addroom": { const r = await askRoom(isVehicle(a)); if (!r) return; this.#changeView("plan"); const fid = this.#curFloor(a); const spot = freeSpot(a.system.rooms || [], fid, 5, 4, ...Object.values(dimOf((a.system.floors || []).find(f => f.id === fid)))); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, ...spot, notes: "", lines: [] };
+        await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id; return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} ajoutée : ${r.name}.`); }
       case "zord": { const id = el.dataset.room, how = el.dataset.z; if (!id) return; return mut(a, s => { const r = roomOf(s, id); if (!r) return false; const fl = r.floor || "f0"; const L = zSorted((s.rooms || []).filter(x => (x.floor || "f0") === fl)); const i = L.indexOf(r);
         const j = how === "top" ? L.length - 1 : how === "bottom" ? 0 : how === "up" ? Math.min(L.length - 1, i + 1) : Math.max(0, i - 1); if (j === i) return false; L.splice(i, 1); L.splice(j, 0, r); L.forEach((x, k) => { x.z = k; }); return rl(s); }); }
       case "rdel": return this.#removeRooms(a, [el.dataset.room]);
@@ -712,13 +825,54 @@ export class Atelier extends ApplicationV2 {
       case "iopen": return a.items.get(el.dataset.item)?.sheet.render(true);
     }
   }
+  #chooseTool(tool) {
+    const off = this.draw && this.tool === tool || ["hand", "sizing", "shellEd"].includes(tool) && this[tool];
+    this.#changeView("plan");
+    if (!off && tool && tool !== "sel") {
+      if (["hand", "sizing", "shellEd"].includes(tool)) this[tool] = true;
+      else if (tool === "shell" || Object.hasOwn(SHAPES, tool)) {
+        this.tool = tool;
+        this.draw = true;
+      }
+    }
+    return this.render();
+  }
+
   async #change(ev) {
-    const el = ev.target; const a = this.doc; if (!a || !a.isOwner) return;
+    const el = ev.target;
+    const a = this.doc;
+    if (!a) return;
+    if (el.hasAttribute("data-plan-floor")) {
+      this.#changeView("plan");
+      this.multi.clear();
+      this.floor[a.id] = el.value;
+      this.hl = null;
+      return this.render();
+    }
+    if (!a.isOwner) return;
+    if (el.hasAttribute("data-shape-tool")) {
+      if (!this.editing) return;
+      if (el.value !== "shellDel") return this.#chooseTool(el.value);
+      el.value = "";
+      const fid = this.#curFloor(a);
+      const ok = await DialogV2.confirm({ window: { title: "Effacer le contour ?" }, classes: ["vm-dialog"],
+        content: "<p>Les pièces et les objets resteront à leur place.</p>" });
+      if (!ok) return this.render();
+      this.#changeView("plan");
+      return mut(a, s => {
+        const f = s.floors?.find(x => x.id === fid);
+        if (!f?.shell) return false;
+        delete f.shell;
+        return { "system.floors": s.floors };
+      });
+    }
     if (el.dataset.rs || el.dataset.rl) { const kind = el.dataset.rs ? "rs" : "rl"; const k = el.dataset.rs || el.dataset.rl; const v = el.type === "checkbox" ? el.checked : el.type === "range" || el.type === "number" ? (el.value === "" ? null : +el.value) : el.value; return this.#setLook(a, kind, k, v); }
     if (el.dataset.f) { const f = el.dataset.f; const v = el.value; if (f === "name") return a.update({ name: v.trim() || a.name }); return a.update({ [f]: v }); }
     if (el.dataset.psz) { const fid = this.#curFloor(a); const f = (a.system.floors || []).find(x => x.id === fid); const D = dimOf(f);
       if (el.dataset.psz === "preset") { if (!el.value) return; const [c, r] = el.value.split("x").map(Number); return this.#resizeFloor(a, fid, c, r); }
       return this.#resizeFloor(a, fid, el.dataset.psz === "cols" ? +el.value : D.cols, el.dataset.psz === "rows" ? +el.value : D.rows); }
+    if (el.dataset.rf === "name") el.value = el.value.trim() || el.defaultValue;
+    if (el.dataset.rf && ["floor", "kind", "shape"].includes(el.dataset.rf)) this.#snap(a);
     if (el.dataset.rf === "shape") { const room = el.closest("[data-room]").dataset.room, v = el.value; return mut(a, s => { const r = roomOf(s, room); if (!r) return false; r.shape = v; if (v === "poly" && !(r.pts?.length >= 3)) r.pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]]; if (v === "poly") this.hl = r.id; return rl(s); }); }
     if (el.dataset.rf) { const room = el.closest("[data-room]").dataset.room, k = el.dataset.rf, v = el.value; return mut(a, s => { const r = roomOf(s, room); if (!r) return false; r[k] = v;
       if (k === "floor") { const D = dimOf((s.floors || []).find(f => f.id === v)); const sp = freeSpot((s.rooms || []).filter(x => x.id !== r.id), v, Math.min(r.w, D.cols - 1), Math.min(r.h, D.rows - 1), D.cols, D.rows); if (r.pts?.length) r.pts = r.pts.map(q => [sp.x + (q[0] - r.x), sp.y + (q[1] - r.y)]); Object.assign(r, sp); this.floor[a.id] = v; } return rl(s); }); }
@@ -741,13 +895,30 @@ export class Atelier extends ApplicationV2 {
     if (el.dataset.actChange === "owner") return gmDo("owner", { vehicle: a.uuid, target: el.value });
   }
   async #key(ev) {
+    if (ev.key === "Escape" && !this.pp) {
+      if (this.cancelGesture) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        this.cancelGesture();
+        this.busy = false;
+        return this.render();
+      }
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (this.element?.querySelector(".lg-mkmenu")) return this.closeMenu?.();
+      if (this.wide) { this.wide = false; return this.render(); }
+      if (this.view === "plan" && (this.draw || this.sizing || this.hand || this.shellEd || this.pickSize || this.multi.size)) {
+        this.multi.clear();
+        return this.#chooseTool("sel");
+      }
+      return this.close();
+    }
     if (ev.key !== "Enter" && await this.#planKeys(ev)) return;
-    if (ev.key === "Escape") { const m = this.element?.querySelector(".lg-mkmenu"); if (m) { ev.stopPropagation(); m.remove(); return; } if (this._maxed && !this.pp) { ev.stopPropagation(); return this.#unmax(); } if (document.fullscreenElement && !this.pp) { ev.stopPropagation(); ev.preventDefault(); return document.exitFullscreen().catch(() => {}); } }
     const el = ev.target; if (ev.key !== "Enter" || ev.shiftKey) return; const a = this.doc;
     if (el.classList.contains("lg-add") && a?.isOwner) { ev.preventDefault(); const raw = el.value.trim(); if (!raw) return; el.value = "";
       if (el.dataset.addup) return mut(a, s => { (s.upgrades ||= []).push({ id: rid(), t: raw, done: false }); return { "system.upgrades": s.upgrades }; });
       const room = el.dataset.add; const { t, q } = parseLine(raw); return mut(a, s => { const L = linesOf(s, room); if (!L) return false; L.push({ id: rid(), t, q }); return lineUpdate(s, room); }); }
-    if (el.matches("input.lg-lt, input.lg-rn, input.lg-title, .lg-mt input, input.lg-lq")) { ev.preventDefault(); el.blur(); }
+    if (el.matches("input.lg-lt, input[data-rf=name], input.lg-title, .lg-mt input, input.lg-lq")) { ev.preventDefault(); el.blur(); }
   }
   /* ── glisser-déposer : lignes et objets entre pièces, repères sur le plan, objets Foundry déposés ── */
   #dragStart(ev) {
@@ -757,6 +928,7 @@ export class Atelier extends ApplicationV2 {
     if (item) { const a = this.doc; const it = a?.items.get(item.dataset.item); ev.dataTransfer.setData("text/lg", JSON.stringify({ k: "item", item: item.dataset.item })); if (it) ev.dataTransfer.setData("text/plain", JSON.stringify({ type: "Item", uuid: it.uuid })); }
   }
   async #drop(ev) {
+    if (!this.editing) return;
     this.element?.querySelectorAll(".over").forEach(e => e.classList.remove("over"));
     const a = this.doc; if (!a) return; const zone = ev.target.closest(".lg-plan, .lg-lines, .lg-room"); if (!zone) return; ev.preventDefault(); if (!a.isOwner) return ui.notifications.warn("Tu n'as pas la main sur ce bien.");
     let lg = null; try { lg = JSON.parse(ev.dataTransfer.getData("text/lg") || "null"); } catch (e) { console.debug("vehicules-manhwa", e); }
@@ -797,8 +969,8 @@ export class Atelier extends ApplicationV2 {
   async #ppFinish(plan) {
     const a = this.doc; const pts = this.pp; this.pp = null; this.#ppKeys(false); if (!a?.isOwner || !pts || pts.length < 3) return this.render(); const fid = plan.dataset.floor; const V = isVehicle(a);
     if (this.tool === "shell") { this.draw = false; await mut(a, s => { if (!s.floors?.length) s.floors = F0(); const f = s.floors.find(x => x.id === fid) || s.floors[0]; f.shell = pts; return { "system.floors": s.floors }; }); return log(a, "room", V ? "Coque dessinée." : "Contour dessiné."); }
-    const r = await askRoom(); if (!r) return this.render(); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: "poly", pts, ...bboxOf(pts), notes: "", lines: [] }; this.draw = false; this.flash = { room: room.id }; this.hl = room.id;
-    await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${V ? "Zone" : "Pièce"} dessinée : ${r.name}.`);
+    const r = await askRoom(isVehicle(a)); if (!r) return this.render(); const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: "poly", pts, ...bboxOf(pts), notes: "", lines: [] }; this.draw = false; this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id;
+    await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${V ? "Zone" : "Pièce"} dessinée : ${r.name}.`);
   }
   #ppKeys(on) { if (!on) { if (this._ppk) document.removeEventListener("keydown", this._ppk, true); this._ppk = null; return; } if (this._ppk) return;
     this._ppk = ev => { if (!this.pp) return; const plan = this.element?.querySelector(".lg-plan"); if (!plan) return;
@@ -807,6 +979,20 @@ export class Atelier extends ApplicationV2 {
       else if (ev.key === "Backspace") { ev.preventDefault(); this.pp.pop(); this.#ppDraw(plan); } };
     document.addEventListener("keydown", this._ppk, true); }
   /* plan : glisser la vue, étirer le plan, déplacer / agrandir / remodeler une pièce, déplacer / agrandir un repère, dessiner */
+  #watchGesture(move, up) {
+    this.cancelGesture?.();
+    const scope = new AbortController();
+    const opts = { signal: scope.signal };
+    this.cancelGesture = () => { scope.abort(); this.cancelGesture = null; };
+    addEventListener("pointermove", move, opts);
+    addEventListener("pointerup", up, opts);
+    addEventListener("pointercancel", () => {
+      this.cancelGesture?.();
+      this.busy = false;
+      this.render();
+    }, opts);
+  }
+
   #planDown(ev) {
     const vp = ev.target.closest(".lg-planvp"); if (!vp || (ev.button !== 0 && ev.button !== 1)) return; const plan = vp.querySelector(".lg-plan"); if (!plan) return; if (!ev.target.closest(".lg-insp")) try { vp.focus({ preventScroll: true }); } catch (e) { console.debug("vehicules-manhwa", e); }
     if (ev.target.closest(".lg-insp")) return;
@@ -815,15 +1001,17 @@ export class Atelier extends ApplicationV2 {
     const pct = (v, n) => (v / n * 100) + "%";
     /* 1. glisser la vue : main, bouton du milieu, ou appui dans le vide (hors dessin) */
     if (this.hand || ev.button === 1 || (!sz && !vx && !mk && !pr && !(this.draw && ed))) {
-      if (!this.hand && ev.button === 0 && !ed && (pr || mk)) { if (mk && !pr) { const r = refOf(mk); this.flash = r.k === "item" ? { item: r.id } : { line: r.id }; this.rfold.delete(r.room); this.render(); } return; }
       ev.preventDefault(); const sx = ev.clientX, sy = ev.clientY, sl = vp.scrollLeft, st = vp.scrollTop; let moved = false; vp.classList.add("panning");
       const mv = e => { const dx = e.clientX - sx, dy = e.clientY - sy; if (Math.abs(dx) + Math.abs(dy) > 4) moved = true; vp.scrollLeft = sl - dx; vp.scrollTop = st - dy; };
-      const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); vp.classList.remove("panning"); if (moved) { const stop = c => { c.stopPropagation(); c.preventDefault(); }; vp.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => vp.removeEventListener("click", stop, { capture: true }), 60); } else if (!pr && !mk && (this.hl || this.multi.size) && !this.hand) { this.hl = null; this.multi.clear(); this.render(); } };
-      addEventListener("pointermove", mv); addEventListener("pointerup", up); return; }
+      const up = () => { this.cancelGesture?.(); vp.classList.remove("panning"); if (moved) { const stop = c => { c.stopPropagation(); c.preventDefault(); }; vp.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => vp.removeEventListener("click", stop, { capture: true }), 60); } else if (!pr && !mk && (this.hl || this.multi.size) && !this.hand) { this.hl = null; this.multi.clear(); this.render(); } };
+      this.#watchGesture(mv, up); return; }
     if (!ed || ev.button !== 0) return;
     let moved = false; this.busy = true; ev.preventDefault();
     const finish = async fn => { try { await fn(); } catch (error) { reportError(error); } finally { this.busy = false; if (this.pend) { this.pend = false; this.render(); } } };
-    const drag = (mv, end) => { const up = e => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); finish(() => end(e)); }; addEventListener("pointermove", mv); addEventListener("pointerup", up); };
+    const drag = (mv, end) => this.#watchGesture(mv, e => {
+      this.cancelGesture?.();
+      finish(() => end(e));
+    });
     /* 2. étirer le plan (mode « Taille du plan ») */
     if (sz) { const b = plan.getBoundingClientRect(), cell = b.width / C, U = usedExt(a.system, fid); let nc = C, nr = Rr;
       const gh = document.createElement("div"); gh.className = "lg-szghost"; gh.style.left = `${plan.offsetLeft}px`; gh.style.top = `${plan.offsetTop}px`; gh.style.width = `${b.width}px`; gh.style.height = `${b.height}px`; gh.innerHTML = `<b>${C} × ${Rr}</b>`; vp.appendChild(gh);
@@ -842,7 +1030,7 @@ export class Atelier extends ApplicationV2 {
         () => moved && sw ? this.#setMark(a, ref, { sw, sh }) : null); }
     /* 5. repère posé : déplacer (ou clic : le retrouver dans la liste) */
     if (mk) return drag(e => { moved = true; const g = this.#gridAt(plan, e.clientX, e.clientY); mk.style.left = pct(g.x, C); mk.style.top = pct(g.y, Rr); },
-      e => { const ref = refOf(mk); if (moved) return this.#placeMark(a, ref, this.#gridAt(plan, e.clientX, e.clientY), fid); this.rfold.delete(ref.room); this.flash = ref.k === "item" ? { item: ref.id } : { line: ref.id }; return this.render(); });
+      e => { const ref = refOf(mk); if (moved) return this.#placeMark(a, ref, this.#gridAt(plan, e.clientX, e.clientY), fid); this.#focusRoom(a, ref.room); this.flash = ref.k === "item" ? { item: ref.id } : { line: ref.id }; return this.render(); });
     /* 6. dessin */
     if (this.draw) { const tool = this.tool || "rect";
       if (tool === "poly" || tool === "shell") { this.busy = false; const P = [snap(g0.x), snap(g0.y)]; this.pp ||= []; this.#ppKeys(true);
@@ -850,8 +1038,8 @@ export class Atelier extends ApplicationV2 {
         const last = this.pp[this.pp.length - 1]; if (!last || last[0] !== P[0] || last[1] !== P[1]) this.pp.push(P); this.#ppDraw(plan); return; }
       const ghost = document.createElement("div"); ghost.className = `lg-pr ghost shp-${tool}`; plan.appendChild(ghost); let rect = null;
       return drag(e => { const g = this.#gridAt(plan, e.clientX, e.clientY); const x0 = Math.floor(Math.min(g0.x, g.x)), y0 = Math.floor(Math.min(g0.y, g.y)), x1 = Math.ceil(Math.max(g0.x, g.x)), y1 = Math.ceil(Math.max(g0.y, g.y)); rect = { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) }; ghost.style.left = pct(rect.x, C); ghost.style.top = pct(rect.y, Rr); ghost.style.width = pct(rect.w, C); ghost.style.height = pct(rect.h, Rr); },
-        async () => { ghost.remove(); if (!rect || rect.w < 1 || rect.h < 1 || rect.w * rect.h < 2) return; const r = await askRoom(); if (!r) return; const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: tool, ...rect, notes: "", lines: [] }; this.draw = false; this.flash = { room: room.id }; this.hl = room.id;
-          await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} dessinée : ${r.name}.`); }); }
+        async () => { ghost.remove(); if (!rect || rect.w < 1 || rect.h < 1 || rect.w * rect.h < 2) return; const r = await askRoom(isVehicle(a)); if (!r) return; const room = { id: rid(), name: r.name, kind: r.kind, floor: fid, shape: tool, ...rect, notes: "", lines: [] }; this.draw = false; this.multi.clear(); this.flash = { room: room.id }; this.hl = room.id;
+          await mut(a, s => { s.rooms ||= []; if (!s.floors?.length) s.floors = F0(); this.#snap(a, [room.id]); s.rooms.push(room); return { ...rl(s), "system.floors": s.floors }; }); return log(a, "room", `${isVehicle(a) ? "Zone" : "Pièce"} dessinée : ${r.name}.`); }); }
     /* 7a. 2.6 — « même taille que… » : la pièce cliquée donne sa taille à la sélection */
     if (pr && this.pickSize) { const src = roomOf(a.system, pr.dataset.room); const ids = this.pickSize; this.pickSize = null; this.busy = false; if (!src) return this.render(); this.#snap(a);
       return mut(a, s => { for (const id of ids) { const x = roomOf(s, id); if (!x || x.id === src.id) continue; const C2 = +plan.dataset.cols, R2 = +plan.dataset.rows; if (x.pts?.length) x.pts = x.pts.map(q => [x.x + (q[0] - x.x) * (src.w / x.w), x.y + (q[1] - x.y) * (src.h / x.h)]); x.w = Math.min(src.w, C2 - x.x); x.h = Math.min(src.h, R2 - x.y); } return rl(s); }); }
@@ -869,7 +1057,7 @@ export class Atelier extends ApplicationV2 {
           pr.style.left = pct(o.x, C); pr.style.top = pct(o.y, Rr); pr.style.width = pct(o.w, C); pr.style.height = pct(o.h, Rr); marks.forEach(({ m, P }) => { if (!P || P.px == null) return; m.style.left = pct(o.x + P.px * o.w, C); m.style.top = pct(o.y + P.py * o.h, Rr); });
           for (const G of grp) { G.o.x = Math.max(0, Math.min(C - G.x.w, G.x.x + (o.x - r.x))); G.o.y = Math.max(0, Math.min(Rr - G.x.h, G.x.y + (o.y - r.y))); G.el.style.left = pct(G.o.x, C); G.el.style.top = pct(G.o.y, Rr); } },
         () => { if (!moved) { if (shift) { if (this.hl && this.hl !== r.id) this.multi.add(this.hl); if (this.multi.has(r.id)) { this.multi.delete(r.id); if (this.hl === r.id) this.hl = [...this.multi].pop() || null; } else { this.multi.add(r.id); this.hl = r.id; } return this.render(); }
-            this.multi.clear(); this.flash = { room: r.id }; this.hl = r.id; this.rfold.delete(r.id); this.ffold.delete(`${a.id}:${fid}`); return this.render(); }
+            this.multi.clear(); this.flash = { room: r.id }; this.hl = r.id; this.wide = false; return this.render(); }
           this.#snap(a); return mut(a, s => { const x = roomOf(s, r.id); if (!x) return false; if (x.pts?.length) x.pts = x.pts.map(q => [o.x + (q[0] - x.x) * (o.w / x.w), o.y + (q[1] - x.y) * (o.h / x.h)]); Object.assign(x, o);
             for (const G of grp) { const y = roomOf(s, G.x.id); if (!y) continue; const dx = G.o.x - y.x, dy = G.o.y - y.y; if (y.pts?.length) y.pts = y.pts.map(q => [q[0] + dx, q[1] + dy]); y.x = G.o.x; y.y = G.o.y; } return rl(s); }); }); }
     this.busy = false;
@@ -957,7 +1145,7 @@ export class Atelier extends ApplicationV2 {
     return log(a, "room", `Suppression du plan · ${named}`);
   }
   async #planKeys(ev) {
-    const t = ev.target; if (t.closest?.("input, textarea, select, [contenteditable]")) return false; const a = this.doc; if (!a?.isOwner || this.view !== "plan") return false;
+    const t = ev.target; if (t.closest?.("input, textarea, select, [contenteditable]")) return false; const a = this.doc; if (!a?.isOwner || !this.editing || this.view !== "plan") return false;
     const k = ev.key, ctrl = ev.ctrlKey || ev.metaKey; const ids = this.#selIds(a); const fid = this.#curFloor(a); const fl = (a.system.floors?.length ? a.system.floors : F0()).find(f => f.id === fid) || F0()[0]; const { cols, rows } = dimOf(fl);
     const stop = () => { ev.preventDefault(); ev.stopPropagation(); return true; };
     if (k === "Escape" && (this.pickSize || this.multi.size)) { this.pickSize = null; this.multi.clear(); this.render(); return stop(); }
@@ -993,7 +1181,9 @@ export class Atelier extends ApplicationV2 {
     const opt = (L2, cur) => L2.map(([v, t]) => `<option value="${v}"${String(cur ?? "") === v ? " selected" : ""}>${t}</option>`).join("");
     const chk = (k, on, t, kind = "rl") => `<label class="lg-ick"><input type="checkbox" data-${kind}="${k}"${on ? " checked" : ""}><span>${t}</span></label>`;
     const col = (k, v, kind) => `<input type="color" data-${kind}="${k}" value="${esc(v)}">`;
-    const head = `<div class="lg-ih"><i class="fa-solid ${L.K.i}" style="color:${L.col}"></i><b>${n > 1 ? `${n} pièces` : esc(r.name)}</b><small>${n > 1 ? "style appliqué à toutes" : `${esc(L.K.n)} · ${r.w}×${r.h}`}</small><a data-act="inspmin" data-tooltip="${this.inspMin ? "Déplier" : "Replier"}">Style ${fa(this.inspMin ? "fa-chevron-down" : "fa-chevron-up")}</a></div>`;
+    const head = `<button type="button" class="lg-appearance" data-act="inspmin" aria-expanded="${!this.inspMin}">
+      ${fa("fa-palette")} Apparence${n > 1 ? ` (${n})` : ""} ${fa(this.inspMin ? "fa-chevron-down" : "fa-chevron-up")}
+    </button>`;
     if (this.inspMin) return `<div class="lg-insp min">${head}</div>`;
     return `<div class="lg-insp">${head}<div class="lg-ib">
       <fieldset><legend>${fa("fa-font")} Nom</legend><div class="lg-irow">${chk("show", lb.show !== false, "Afficher")}${chk("icon", lb.icon !== false, "Icône")}${chk("count", lb.count !== false, "Compteur")}</div>
@@ -1017,7 +1207,7 @@ export class Atelier extends ApplicationV2 {
   #preview(el) { const a = this.doc; if (!a) return; const k = el.dataset.rs || el.dataset.rl; const v = el.type === "range" ? +el.value : el.value; for (const id of this.#selIds(a)) { const pr = this.element?.querySelector(`.lg-pr[data-room="${id}"]`); if (!pr) continue;
       if (el.dataset.rs) { const map = { fill: ["--rf", v], fillOp: ["--rfo", v + "%"], border: ["--rc", v], bw: ["--rbw", v + "px"], neon: ["--rneon", v + "px"], neonC: ["--rnc", v] }[k]; if (map) pr.style.setProperty(map[0], map[1]); if (k === "neon") pr.classList.toggle("neon", v > 0); }
       else { const lbl = pr.querySelector(".lg-prn"); if (!lbl) continue; if (k === "size") lbl.style.fontSize = v + "px"; if (k === "color") lbl.style.color = v; if (k === "glow") lbl.style.filter = v ? `drop-shadow(0 0 ${v}px ${lbl.style.color || "currentColor"})` : ""; if (k === "outline") lbl.style.textShadow = `0 0 3px ${v},0 0 2px ${v},0 0 1px ${v}`; } } }
-  async #resizeFloor(a, fid, c, r) { await mut(a, s => { if (!s.floors?.length) s.floors = F0(); const f = s.floors.find(x => x.id === fid) || s.floors[0]; const U = usedExt(s, f.id); f.cols = Math.max(U.cols, clampD(c)); f.rows = Math.max(U.rows, clampD(r)); return { "system.floors": s.floors }; }); delete this.zoom[`${a.id}:${fid}`]; }
+  async #resizeFloor(a, fid, c, r) { await mut(a, s => { if (!s.floors?.length) s.floors = F0(); const f = s.floors.find(x => x.id === fid) || s.floors[0]; const U = usedExt(s, f.id); f.cols = Math.max(U.cols, clampD(c)); f.rows = Math.max(U.rows, clampD(r)); return { "system.floors": s.floors }; }); this.manualZoom.delete(`${a.id}:${fid}`); delete this.zoom[`${a.id}:${fid}`]; }
 }
 /* première place libre sur la grille d'un étage */
 function freeSpot(rooms, fid, w = 5, h = 4, COLS = 24, ROWS = 14) {
@@ -1025,19 +1215,3 @@ function freeSpot(rooms, fid, w = 5, h = 4, COLS = 24, ROWS = 14) {
   for (let y = 1; y + h <= ROWS; y++) for (let x = 1; x + w <= COLS; x++) if (!hit(x, y)) return { x, y, w, h };
   return { x: 1, y: 1, w, h };
 }
-
-/* rafraîchissement de la fenêtre quand un bien, un véhicule ou un objet d'un bien change */
-let _rt = 0;
-const touch = doc => {
-  const app = foundry.applications.instances.get("vm-atelier");
-  if (!app) return;
-  const a = doc?.documentName === "Item" ? doc.parent : doc;
-  if (a?.uuid !== app.sel) return;
-  clearTimeout(_rt);
-  _rt = setTimeout(() => {
-    if (!app.rendered || a.uuid !== app.sel) return;
-    if (!app.doc) app.close();
-    else app.refresh();
-  }, 60);
-};
-for (const h of ["createActor", "updateActor", "deleteActor", "createItem", "updateItem", "deleteItem"]) Hooks.on(h, touch);

@@ -19,7 +19,7 @@ Hooks.once("init", () => {
   const DSC = foundry.applications.apps?.DocumentSheetConfig ?? globalThis.DocumentSheetConfig;
   DSC.registerSheet(Actor, MOD, VehicleSheet, { types: [TYPE], makeDefault: true, label: "Fiche de véhicule" });
   DSC.registerSheet(Actor, MOD, PropertySheet, { types: [PTYPE], makeDefault: true, label: "Domaine" });
-  const rerender = () => { for (const app of foundry.applications.instances.values()) if (app instanceof VehicleSheet || app instanceof Garage || app instanceof Domaine || app instanceof Atelier) app.render(); };
+  const rerender = () => { for (const app of foundry.applications.instances.values()) if (app instanceof VehicleSheet || app instanceof Garage || app instanceof Domaine) app.render(); };
   game.settings.register(MOD, "mode", { name: "Affichage des caractéristiques", hint: "Narratif (libellés), chiffré, ou les deux. Modifiable aussi dans Domaine › Réglages des véhicules.", scope: "world", config: true, type: String, default: "narrative", choices: { narrative: "Narratif", numeric: "Chiffré", both: "Les deux" }, onChange: rerender });
   game.settings.register(MOD, "sizeSlots", { scope: "world", config: false, type: Object, default: {}, onChange: rerender });
   game.settings.register(MOD, "roomStyles", { scope: "world", config: false, type: Object, default: {}, onChange: rerender });   /* 2.6 — style par défaut de chaque genre de pièce */

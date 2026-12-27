@@ -8,6 +8,16 @@ Le glisser-déposer fonctionne entre les panneaux et depuis les fiches. Le MJ pe
 
 Les meubles et autres lignes libres restent distincts des objets de personnage. **Modifier** permet de les renommer, de changer la quantité et l’emplacement ou de les supprimer. Une pièce supprimée depuis le plan renvoie son contenu dans le stockage général. La suppression du lieu entier reste une opération distincte.
 
+## Consulter et aménager un plan
+
+Le plan et le stockage occupent la même fenêtre. **← Stockage** restaure le personnage, les recherches et la pièce qui étaient affichés. **Ouvrir le stockage** cible la pièce choisie sur le plan et efface la recherche du stock pour en afficher tout le contenu. Les quantités apparaissent dans l’aperçu des cinq premières lignes.
+
+- Choisissez l’étage ou le niveau dans la liste en haut du plan. **Ajuster** recadre le plan après un zoom. **Agrandir** masque la liste des pièces dans la fenêtre courante.
+- Utilisez **Ajouter** pour placer une pièce automatiquement ou **Aménager → Tracer** pour la dessiner. Les autres formes et le contour sont accessibles via **Autres formes**. Un véhicule vide peut aussi recevoir des zones de départ.
+- Dans **Aménager**, sélectionnez une pièce pour la renommer, la déplacer, modifier son apparence ou ouvrir **Objets et repères**. Les modifications sont enregistrées au fil des actions. **Terminer** referme les outils.
+- **Échap** annule le geste ou l’outil en cours, réduit le plan agrandi ou revient au stockage selon la vue active.
+- Pour un lieu, **Plan → Notes → Propriété et localisation** permet de retrouver le statut, le prix, les détenteurs et la position. **Travaux**, **Journal** et **Accès** restent disponibles selon les droits.
+
 ## Partage et administration
 
 - Le gestionnaire et le MJ peuvent modifier les droits dans **Accès**. Le niveau Observateur ouvre la consultation du stock. Le niveau Propriétaire permet les transferts lorsque les deux fiches sont modifiables. Un droit Limité ne suffit pas pour inspecter les objets.
@@ -17,7 +27,7 @@ Les meubles et autres lignes libres restent distincts des objets de personnage. 
 
 ## Intégration
 
-La version 3.0.0 reprend le paquet publié en 2.7.1. Elle conserve les types d’acteur `vehicules-manhwa.property` et `vehicules-manhwa.vehicle`, les Items intégrés, les drapeaux de pièce, d’équipement et de position, les étages, les lignes, les journaux et les réglages existants. L’ouverture de la fenêtre ne réécrit pas les documents.
+La version 3.1.0 reprend les données des versions 2.x et 3.0.0. Elle conserve les types d’acteur `vehicules-manhwa.property` et `vehicules-manhwa.vehicle`, les Items intégrés, les drapeaux de pièce, d’équipement et de position, les étages, les lignes, les journaux et les réglages existants. L’ouverture de la fenêtre ne réécrit pas les documents.
 
 | Fonction JavaScript | Effet |
 | --- | --- |
@@ -38,6 +48,7 @@ Depuis la racine du dépôt, utiliser Node.js 22.12 ou ultérieur. Les scénario
 ```sh
 node --test tests/transfers.test.mjs
 node tests/browser.cjs
+node tests/plan.cjs
 python3 tools/package.py
 ```
 
